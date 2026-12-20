@@ -31,6 +31,7 @@
     "start": "node bin/loadout.js",
     "demo": "node bin/loadout.js --demo",
     "test": "node --test",
+    "prepublishOnly": "node --test",
     "build:artifact": "node scripts/build-artifact.js"
   }
 }

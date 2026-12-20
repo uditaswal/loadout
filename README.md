@@ -280,6 +280,15 @@ scripts/    single-file build
 test/       tests
 ```
 
+### Releasing
+
+For the maintainer. A release publishes the `agentloadout` package to npm from GitHub, with no stored password or token:
+
+1. Raise `version` in `package.json`, commit, then `git tag v<version>` and `git push origin v<version>`.
+2. The **Release** workflow checks that the tag matches `package.json`, runs the tests (through `prepublishOnly`) and runs `npm publish`.
+
+The first release is done by hand with `npm login` and `npm publish`. After that, add this repo and `release.yml` under the package's **Trusted Publisher** settings on npmjs.com.
+
 ## Contributing
 
 Issues and pull requests are welcome. For a bug, say which tool and operating system you use and include the relevant part of the config file with keys removed. Please add a test for any change that writes to a file.

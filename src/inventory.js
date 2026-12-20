@@ -17,7 +17,7 @@
   };
 
   const clean = (path) => String(path).replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '');
-  const same = (a, b) => clean(a).toLowerCase() === clean(b).toLowerCase();
+  const same = (a, b) => S.samePath(a, b);
 
   async function text(fs, file) {
     try { return await fs.readFile(file, 'utf8'); } catch { return ''; }

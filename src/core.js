@@ -3,6 +3,15 @@
   const USER_SETTINGS = '~/.claude/settings.json';
   const BACKUP_SUFFIX = '.loadout-backup';
 
+  /* Paths on Windows and macOS usually ignore case; on Linux /work/App and /work/app are two folders. */
+  let caseless = typeof process !== 'undefined' && process.platform ? process.platform !== 'linux' : true;
+  const setPlatform = (platform) => { caseless = platform !== 'linux'; };
+  const fold = (p) => {
+    const s = String(p).replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '');
+    return caseless ? s.toLowerCase() : s;
+  };
+  const samePath = (a, b) => fold(a) === fold(b);
+
   const join = (...parts) => parts.join('/').replace(/\\/g, '/').replace(/([^:])\/{2,}/g, '$1/');
   const localFile = (project) => join(project, '.claude/settings.local.json');
   const sharedFile = (project) => join(project, '.claude/settings.json');
@@ -17,16 +26,22 @@
     try { return await fs.readFile(file, 'utf8'); } catch { return null; }
   }
 
-  /* Returns {} for a missing file; throws for a file that exists but cannot be read as JSON. */
-  async function readJson(fs, file) {
-    if (!(await fs.exists(file))) return {};
-    const raw = (await fs.readFile(file, 'utf8')).replace(/^﻿/, '');
-    if (!raw.trim()) return {};
+  function parseJson(raw, file) {
+    const body = String(raw || '').replace(/^﻿/, '');
+    if (!body.trim()) return {};
     try {
-      const value = JSON.parse(raw);
+      const value = JSON.parse(body);
       if (value && typeof value === 'object' && !Array.isArray(value)) return value;
     } catch { /* reported below */ }
     throw new Error(`${file} is not valid JSON, so it was left untouched.`);
+  }
+  /* The exact text of a file, or null when there is none. */
+  async function rawOf(fs, file) {
+    return (await fs.exists(file)) ? fs.readFile(file, 'utf8') : null;
+  }
+  /* Returns {} for a missing file; throws for a file that exists but cannot be read as JSON. */
+  async function readJson(fs, file) {
+    return parseJson(await rawOf(fs, file), file);
   }
   const softJson = async (fs, file) => { try { return await readJson(fs, file); } catch { return {}; } };
 
@@ -139,13 +154,14 @@
     skills: [skill], tokens: skill.tokens, ...extra,
   });
 
-  async function projectPaths(fs, extra) {
+  async function projectPaths(fs, extra, home) {
     const known = Object.keys((await softJson(fs, '~/.claude.json')).projects || {});
     const seen = new Map();
     for (const raw of [...known, ...extra]) {
       const path = raw.replace(/\\/g, '/').replace(/\/+$/, '');
       if (!path || /scratch-workspaces|\/AppData\/Local\/Temp\/|^\/tmp\//i.test(path)) continue;
-      if (!seen.has(path.toLowerCase()) && (await fs.exists(path))) seen.set(path.toLowerCase(), path);
+      if (home && samePath(path, home)) continue;
+      if (!seen.has(fold(path)) && (await fs.exists(path))) seen.set(fold(path), path);
     }
     const names = [...seen.values()];
     return names.map((path) => ({ path, name: path.split('/').pop() })).sort((a, b) => a.name.localeCompare(b.name));
@@ -153,7 +169,8 @@
 
   const pick = (settings) => ({ enabledPlugins: settings.enabledPlugins || {}, skillOverrides: settings.skillOverrides || {} });
 
-  async function scan(fs, extraProjects = []) {
+  /* options.home: the person's home folder, which is never a project. */
+  async function scan(fs, extraProjects = [], options = {}) {
     const problems = [];
     const settingsOf = async (file) => {
       try { return pick(await readJson(fs, file)); }
@@ -165,7 +182,7 @@
     const account = bucket ? (await skillsIn(fs, bucket)).map((s) => skillItem(s, 'account')) : [];
     const items = [...personal, ...(await syncedPlugins(fs)), ...(await marketplacePlugins(fs)), ...account];
 
-    const projects = await projectPaths(fs, extraProjects);
+    const projects = await projectPaths(fs, extraProjects, options.home);
     for (const project of projects) {
       project.local = await settingsOf(localFile(project.path));
       project.shared = await settingsOf(sharedFile(project.path));
@@ -218,21 +235,40 @@
     }
     const planned = [];
     for (const [file, group] of byFile) {
-      let settings = await readJson(fs, file);
+      const before = await rawOf(fs, file);
+      let settings = parseJson(before, file);
       for (const c of group) settings = edit(settings, c.item, c.mode, !c.project);
-      planned.push({ file, settings });
+      planned.push({ file, before, settings });
     }
-    for (const { file, settings } of planned) {
-      const existed = await fs.exists(file);
-      if (!existed && !Object.keys(settings).length) continue;
-      if (existed && !(await fs.exists(file + BACKUP_SUFFIX))) await fs.copyFile(file, file + BACKUP_SUFFIX);
-      if (!existed) await fs.mkdir(file.slice(0, file.lastIndexOf('/')), { recursive: true });
-      await fs.writeFile(file, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+    /* Claude Code and Loadout can both write these files. Nothing is written if one changed while we worked. */
+    const changed = async ({ file, before }) => (await rawOf(fs, file)) !== before;
+    const conflict = (file) => Object.assign(new Error(`${file} was changed by something else while Loadout was working. Nothing was written to it. Try again.`), { conflict: true });
+    for (const p of planned) if (await changed(p)) throw conflict(p.file);
+
+    const written = [];
+    try {
+      for (const p of planned) {
+        const existed = p.before !== null;
+        if (!existed && !Object.keys(p.settings).length) continue;
+        if (await changed(p)) throw conflict(p.file);
+        if (existed && !(await fs.exists(p.file + BACKUP_SUFFIX))) await fs.copyFile(p.file, p.file + BACKUP_SUFFIX);
+        if (!existed) await fs.mkdir(p.file.slice(0, p.file.lastIndexOf('/')), { recursive: true });
+        await fs.writeFile(p.file, JSON.stringify(p.settings, null, 2) + '\n', 'utf8');
+        written.push(p);
+      }
+    } catch (error) {
+      /* Put back what was already written, so a failure never leaves the switch half done. */
+      const failed = [];
+      for (const p of written.reverse()) {
+        try { await fs.writeFile(p.file, p.before === null ? '{}\n' : p.before, 'utf8'); } catch { failed.push(p.file); }
+      }
+      if (failed.length) error.message += ` These files could not be put back and keep the new setting: ${failed.join(', ')}.`;
+      throw error;
     }
     return planned.map((p) => p.file);
   }
 
-  const api = { scan, apply, frontmatter, edit, effective, modeIn, fieldOf, localFile, USER_SETTINGS };
+  const api = { fold, samePath, setPlatform, parseJson, rawOf, scan, apply, frontmatter, edit, effective, modeIn, fieldOf, localFile, USER_SETTINGS };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Core = api;
 })(this);

@@ -16,6 +16,7 @@
     const plans = new Map();
     const history = [];
 
+    S.setPlatform(env.platform);
     const home = String(env.home || '').replace(/\\/g, '/').replace(/\/+$/, '');
     const homePattern = home && new RegExp(home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), env.platform === 'win32' ? 'gi' : 'g');
     const short = (text) => (homePattern ? String(text).replace(homePattern, '~') : String(text));
@@ -23,7 +24,7 @@
     /* Folders any of the tools has opened are listed too, with the tools that know each one. */
     async function scanned() {
       const known = await I.registered(env.fs, home);
-      const found = await S.scan(env.fs, [...extra, ...known.codex, ...known.antigravity]);
+      const found = await S.scan(env.fs, [...extra, ...known.codex, ...known.antigravity], { home });
       Object.defineProperty(found, 'known', { value: known });
       return found;
     }
@@ -32,11 +33,13 @@
     }
     function knownProject(state, path) {
       if (!path) return null;
-      if (!state.projects.some((p) => p.path === path)) throw new Error('That project folder is not on the list.');
-      return path;
+      const hit = state.projects.find((p) => S.samePath(p.path, path));
+      if (!hit) throw new Error('That project folder is not on the list.');
+      return hit.path;
     }
-    const remember = (label, run) => {
-      history.push({ label, run });
+    /* atomic: a failed undo changed nothing, so it stays in the list to be tried again. */
+    const remember = (label, run, atomic = false) => {
+      history.push({ label, run, atomic });
       if (history.length > 30) history.shift();
     };
 
@@ -70,7 +73,21 @@
         return { item, project, mode: S.modeIn(settings, item) || (project ? 'inherit' : 'on') };
       });
       await S.apply(env.fs, resolved);
-      remember(String(label || 'the last switch change').slice(0, 120), () => S.apply(env.fs, inverse));
+
+      /* Undo only goes ahead if each setting still holds what this change wrote. */
+      const now = await scanned();
+      const settingsOf = (path) => (path ? now.projects.find((p) => S.samePath(p.path, path)).local : now.user);
+      const wrote = resolved.map(({ item, project }) => ({ item, project, mode: S.modeIn(settingsOf(project), item) }));
+      remember(String(label || 'the last switch change').slice(0, 120), async () => {
+        const fresh = await scanned();
+        for (const { item, project, mode } of wrote) {
+          const settings = project ? (fresh.projects.find((p) => S.samePath(p.path, project)) || {}).local : fresh.user;
+          if (!settings || S.modeIn(settings, item) !== mode) {
+            throw Object.assign(new Error(`${item.name} was changed outside Loadout after this switch, so Undo left it alone.`), { conflict: true });
+          }
+        }
+        await S.apply(env.fs, inverse);
+      }, true);
       return state();
     }
 
@@ -150,9 +167,16 @@
     }
 
     async function undo() {
-      const last = history.pop();
+      const last = history[history.length - 1];
       if (!last) throw new Error('There is nothing to undo.');
-      await last.run();
+      try {
+        await last.run();
+      } catch (error) {
+        /* A switch undo that failed changed nothing, so keep it to retry, unless it can never apply. */
+        if (!last.atomic || error.conflict) history.pop();
+        throw error;
+      }
+      history.pop();
       return { undone: last.label };
     }
 

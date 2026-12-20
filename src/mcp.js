@@ -13,7 +13,7 @@
   const CLAUDE_USER = '~/.claude.json';
 
   const join = (...parts) => parts.join('/').replace(/\\/g, '/').replace(/([^:])\/{2,}/g, '$1/');
-  const norm = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const norm = (p) => S.fold(p);
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object || {}, key);
   const put = (object, key, value) => Object.defineProperty(object, key, { value, enumerable: true, writable: true, configurable: true });
 
@@ -102,21 +102,30 @@
 
   /* ---- keeping secrets off the screen ---- */
   const MASK = '••••';
-  const SECRET_WORD = /(key|token|secret|passw|pwd|auth|credential|cookie|bearer)/i;
+  const SECRET_WORD = /(key|token|secret|passw|pwd|auth|credential|cookie|bearer|signature|session|private)/i;
+  const HEADER_FLAG = /^(-H|--headers?|--header-[\w-]+)$/i;
   const LOOKS_SECRET = (s) => /^(sk-|sk_|pk_|rk_|ghp_|gho_|github_pat_|xox[abp]-|AIza|ya29\.|eyJ|napi_|glpat-)/.test(s) || (/^[A-Za-z0-9_+=.-]{28,}$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s) && !/[.-].*\.(js|mjs|py|json)$/.test(s));
 
   function redactUrl(url) {
     return String(url)
       .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, `$1${MASK}@`)
       .replace(/([?&#][^=&#\s]+=)[^&#\s]+/g, `$1${MASK}`)
-      .replace(/\/([A-Za-z0-9_-]{20,})(?=\/|\?|#|$)/g, (whole, part) => (/\d/.test(part) ? '/' + MASK : whole));
+      /* A long path piece that is one unbroken token, or has digits, is more likely a credential than a word. */
+      .replace(/\/([A-Za-z0-9_-]{20,})(?=\/|\?|#|$)/g, (whole, part) => (/\d/.test(part) || !/[-_]/.test(part) ? '/' + MASK : whole));
   }
   function redactArgs(args) {
     let hideNext = false;
+    let headerNext = false;
     return args.map((arg) => {
       const hide = hideNext;
+      const header = headerNext;
       hideNext = /^--?[\w-]+$/.test(arg) && SECRET_WORD.test(arg);
+      headerNext = HEADER_FLAG.test(arg);
       if (hide) return MASK;
+      /* The value of any header passed on the command line is hidden, whatever the header is called. */
+      if (header) return arg.replace(/^([^:=]+[:=]\s*)[\s\S]*$/, `$1${MASK}`);
+      const flagged = arg.match(/^(--?headers?=)([\s\S]+)$/i);
+      if (flagged) return flagged[1] + flagged[2].replace(/^([^:=]+[:=]\s*)[\s\S]*$/, `$1${MASK}`);
       const pair = arg.match(/^([\w.-]*)([=:]\s*)(.+)$/);
       if (pair && SECRET_WORD.test(pair[1]) && !arg.includes('://')) return pair[1] + pair[2] + MASK;
       if (/^bearer\s+/i.test(arg)) return 'Bearer ' + MASK;
@@ -135,7 +144,10 @@
     return (await fs.exists(file)) ? (await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, '') : '';
   }
   async function jsonOf(fs, file) {
-    const raw = (await textOf(fs, file)).trim();
+    return parseText(await textOf(fs, file), file);
+  }
+  function parseText(text, file) {
+    const raw = text.trim();
     if (!raw) return {};
     try {
       const value = JSON.parse(raw);
@@ -282,7 +294,11 @@
   }
 
   /* ---- editing ---- */
-  async function save(fs, file, content) {
+  /* expected: the text this edit was made from. If the file is different now, something else wrote to it. */
+  async function save(fs, file, content, expected) {
+    if (expected !== undefined && (await textOf(fs, file)) !== expected) {
+      throw Object.assign(new Error(`${file} was changed by something else while Loadout was working. Nothing was written to it. Try again.`), { conflict: true });
+    }
     const existed = await fs.exists(file);
     if (existed && !(await fs.exists(file + '.loadout-backup'))) await fs.copyFile(file, file + '.loadout-backup');
     if (!existed) await fs.mkdir(file.slice(0, file.lastIndexOf('/')), { recursive: true });
@@ -361,12 +377,15 @@
       const text = await textOf(fs, step.file);
       const previous = step.type === 'mcp-add' && step.replace ? codexEdit(text, { ...step, type: 'mcp-remove' }).removed : '';
       const result = codexEdit(text, step);
-      await save(fs, step.file, result.text);
-      if (step.type === 'mcp-toggle') return { ...step, on: !step.on };
+      /* The reverse of a switch is what the server was before, not the opposite of what was asked. */
+      const server = (T.parse(text).data.mcp_servers || {})[step.name];
+      await save(fs, step.file, result.text, text);
+      if (step.type === 'mcp-toggle') return { ...step, on: !server || server.enabled !== false };
       if (step.type === 'mcp-remove') return { ...step, type: 'mcp-add', raw: result.removed, replace: false };
       return previous ? { ...step, raw: previous } : { ...step, type: 'mcp-remove' };
     }
-    const json = await jsonOf(fs, step.file);
+    const before = await textOf(fs, step.file);
+    const json = parseText(before, step.file);
     if (step.type === 'mcp-toggle' && step.tool === 'claude') {
       let holder = json;
       let field = 'disabledMcpjsonServers';
@@ -378,7 +397,7 @@
       const wasOn = !set.has(step.name);
       step.on ? set.delete(step.name) : set.add(step.name);
       holder[field] = [...set];
-      await save(fs, step.file, JSON.stringify(json, null, 2) + '\n');
+      await save(fs, step.file, JSON.stringify(json, null, 2) + '\n', before);
       return { ...step, on: wasOn };
     }
     const holder = step.where === 'local' ? claudeProject(json, step.project) : json;
@@ -402,7 +421,7 @@
         inverse = { ...step, on: wasOn };
       }
     }
-    await save(fs, step.file, JSON.stringify(json, null, 2) + '\n');
+    await save(fs, step.file, JSON.stringify(json, null, 2) + '\n', before);
     return inverse;
   }
 

@@ -18,7 +18,7 @@
   const CODEX_CONFIG = '~/.codex/config.toml';
   const BACKUP_ROOT = '~/.loadout/removed';
 
-  const norm = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const norm = (p) => S.fold(p);
   const inside = (child, parent) => norm(child) === norm(parent) || norm(child).startsWith(norm(parent) + '/');
   const join = (...parts) => parts.join('/').replace(/\\/g, '/').replace(/([^:])\/{2,}/g, '$1/');
 
@@ -245,7 +245,6 @@
   async function copyTree(fs, from, to) {
     await fs.mkdir(to, { recursive: true });
     for (const entry of await fs.readdir(from)) {
-      if (entry.name === '.git') continue;
       const src = join(from, entry.name);
       const isDir = entry.isDirectory || (entry.isSymbolicLink && (await fs.stat(src)).isDirectory);
       if (isDir) await copyTree(fs, src, join(to, entry.name));
@@ -312,7 +311,19 @@
       for (const step of steps) {
         if (step.type === 'copy') {
           if (await exists(fs, step.to)) throw new Error(step.to + ' already exists, so nothing was copied over it.');
-          await copyTree(fs, step.from, step.to);
+          /* Copied beside the target and renamed into place, so a failure never leaves half a skill there. */
+          const staging = join(parentOf(step.to), '.' + step.to.split('/').pop() + '.loadout-partial');
+          try {
+            if (await exists(fs, staging)) throw new Error(staging + ' is left from an earlier attempt. Move it away and try again.');
+            await copyTree(fs, step.from, staging);
+            await fs.rename(staging, step.to);
+          } catch (error) {
+            if (await exists(fs, staging)) {
+              const dest = join(BACKUP_ROOT, batch, `${done}-unfinished-copy`);
+              try { await fs.mkdir(dest, { recursive: true }); await fs.rename(staging, join(dest, step.to.split('/').pop())); } catch { /* reported with the original error */ }
+            }
+            throw error;
+          }
         } else if (step.type === 'link') {
           if (await exists(fs, step.path)) throw new Error(step.path + ' already exists, so no link was made there.');
           await fs.mkdir(parentOf(step.path), { recursive: true });
@@ -325,7 +336,8 @@
         done++;
       }
     } catch (error) {
-      throw new Error(`Stopped after ${done} of ${steps.length} steps. ${error.message}`);
+      const moved = steps.slice(0, done).some((s) => s.type === 'stash');
+      throw new Error(`Stopped after ${done} of ${steps.length} steps. ${error.message}${moved ? ` Folders already moved are in ${BACKUP_ROOT}/${batch}.` : ''}`);
     }
     return undo;
   }

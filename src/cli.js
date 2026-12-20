@@ -13,7 +13,7 @@ const SOURCES = {
 };
 
 const norm = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '');
-const same = (a, b) => norm(a).toLowerCase() === norm(b).toLowerCase();
+const same = (a, b) => Core.samePath(a, b);
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 function parse(argv) {
@@ -78,8 +78,14 @@ function findProject(projects, arg, cwd) {
   const abs = norm(path.resolve(cwd, arg));
   const byPath = projects.find((p) => same(p.path, abs));
   if (byPath) return { project: byPath };
+  /* Something that looks like a folder is only ever a folder, never a name or the start of one. */
+  if (/[\\/]/.test(arg) || arg.startsWith('.') || path.isAbsolute(arg) || /^[A-Za-z]:/.test(arg)) {
+    if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) return { register: abs };
+    throw new Error(`There is no folder at ${abs}.`);
+  }
   const wanted = arg.toLowerCase();
-  const named = projects.filter((p) => p.name.toLowerCase() === wanted);
+  const exact = projects.filter((p) => p.name === arg);
+  const named = exact.length ? exact : projects.filter((p) => p.name.toLowerCase() === wanted);
   if (named.length === 1) return { project: named[0] };
   if (named.length > 1) throw new Error(`More than one project is called ${arg}:\n${named.map((p) => '  ' + p.path).join('\n')}\nUse the full folder path.`);
   const starts = projects.filter((p) => p.name.toLowerCase().startsWith(wanted));

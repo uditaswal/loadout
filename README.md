@@ -249,13 +249,18 @@ Token figures are estimates at roughly 4 characters per token, taken from each s
 - Values of environment variables and headers are never sent to the page. Secrets in URLs and command arguments are masked.
 - Changes that move or rewrite folders and servers list their file steps before anything runs. Switches apply at once.
 - A settings file is copied to `<name>.loadout-backup` before its first change. A file that cannot be parsed is left untouched.
-- **Undo** reverses switches and MCP changes made since the app started. Skill folders that were moved or removed are not undone for you; they are in `~/.loadout/removed/`.
+- Before a settings file is replaced, it is read again. If another program (Claude Code writes `~/.claude.json` often) changed it in the meantime, nothing is written and you are asked to try again. A switch that spans several files is rolled back if a later file cannot be written.
+- **Undo** reverses switches and MCP changes made since the app started. An Undo of a switch checks that the setting still holds what Loadout wrote, and leaves it alone if something else changed it. If an Undo fails because of the disk, it stays in the list to try again. Skill folders that were moved or removed are not undone for you; they are in `~/.loadout/removed/`.
+- A skill copy is made beside its destination and renamed into place. If it fails, the unfinished copy is moved to `~/.loadout/removed/` and nothing half-made is left in the skills folder. Git history inside a skill folder is copied with it.
+- Secrets are masked by pattern: environment values and header values always, tokens and long keys in arguments and URL paths by how they look. A secret in an unusual form can slip through, so treat the page as showing your config, not a scrubbed copy.
 - Copying an MCP server copies its keys into the destination file. The app warns you when that file is inside a project, where it could be committed.
 
 ## Limitations
 
 - Used by hand on Windows 11 only. The test suite also passes in CI on Windows, macOS and Linux with Node 20, 22 and 24, but nobody has tried the app on a Mac or Linux machine yet.
 - MCP files written for Codex and Claude Code were read back with their command line tools. Antigravity support follows its documented file format and has not been checked against the app.
+- The check before writing narrows the window for a clash with another program but is not a lock: a write in the last instant can still be overwritten, and two Loadout windows are not coordinated. Close Claude Code's sessions if you are editing a file it is busy with.
+- Undo for MCP servers and skill folders does not check for outside changes first.
 - Token figures are estimates. Run `/context` in a session for the measured number.
 - MCP servers that arrive with a Claude plugin or a claude.ai connector are not listed.
 - Claude Code has no global off switch for an MCP server. Turn it off per project, or remove it.

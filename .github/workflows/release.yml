@@ -2,7 +2,7 @@ name: Release
 
 # Publishes to npm when a version tag is pushed: git tag v0.1.1 && git push origin v0.1.1
 # No npm password or token is stored. npm trusts this repo and this workflow file instead
-# (npmjs.com > agentloadout > Settings > Trusted Publisher > GitHub Actions).
+# (npmjs.com > @uditaswal/agentloadout > Settings > Trusted Publisher > GitHub Actions).
 on:
   push:
     tags: ['v*']

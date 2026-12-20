@@ -104,7 +104,7 @@ To run it without cloning:
 npx github:uditaswal/loadout
 ```
 
-To get a `loadout` command everywhere, run `npm install -g .` inside the cloned folder. The npm package is named `agentloadout` and the command it installs is `loadout`.
+To get a `loadout` command everywhere, run `npm install -g .` inside the cloned folder. The npm package is named `@uditaswal/agentloadout` and the command it installs is `loadout`.
 
 ### Update
 
@@ -120,7 +120,7 @@ If you installed the command with `npm install -g .`, run that again after pulli
 The tool installs nothing outside its own folder, so removal is short:
 
 1. Stop it with `Ctrl+C`.
-2. Delete the cloned folder, or run `npm uninstall -g agentloadout` if you installed it globally.
+2. Delete the cloned folder, or run `npm uninstall -g @uditaswal/agentloadout` if you installed it globally.
 3. Optional: delete `~/.loadout`. It holds the demo data and any skill folders you removed or replaced through the app. Look inside first if you might want one back.
 4. Optional: delete the `*.loadout-backup` files next to your settings. They are the copies taken before the first change to each file.
 
@@ -282,7 +282,7 @@ test/       tests
 
 ### Releasing
 
-For the maintainer. A release publishes the `agentloadout` package to npm from GitHub, with no stored password or token:
+For the maintainer. A release publishes the `@uditaswal/agentloadout` package to npm from GitHub, with no stored password or token:
 
 1. Raise `version` in `package.json`, commit, then `git tag v<version>` and `git push origin v<version>`.
 2. The **Release** workflow checks that the tag matches `package.json`, runs the tests (through `prepublishOnly`) and runs `npm publish`.

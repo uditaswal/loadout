@@ -199,7 +199,7 @@ Token figures are estimates at roughly 4 characters per token, taken from each s
 
 ## Limitations
 
-- Tested on Windows 11. macOS and Linux have not been tried by hand yet.
+- Used by hand on Windows 11 only. The test suite also passes in CI on Windows, macOS and Linux with Node 20, 22 and 24, but nobody has tried the app on a Mac or Linux machine yet.
 - MCP files written for Codex and Claude Code were read back with their command line tools. Antigravity support follows its documented file format and has not been checked against the app.
 - Token figures are estimates. Run `/context` in a session for the measured number.
 - MCP servers that arrive with a Claude plugin or a claude.ai connector are not listed.

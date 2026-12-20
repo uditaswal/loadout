@@ -65,6 +65,7 @@ Loadout reads the files for you, shows the cost of each item, and makes those ed
 - **Skill sharing.** Shows which tools can see each skill and flags copies whose contents differ. Shares one master copy through `~/.agents/skills`, and moves a global skill into one project.
 - **MCP servers.** One table across the three tools, global or per project. Copy a server between tools (JSON and TOML are converted for you), turn it off, or remove it.
 - **Undo** for switches and MCP changes, and a preview of the file steps before anything is moved or rewritten.
+- **Terminal commands.** `loadout list`, `loadout only three-js` and the rest do the same from a shell, without opening the app. See [From the terminal](#from-the-terminal).
 
 <p>
   <img src="docs/skills-light.png" alt="The Skills screen in light mode" width="49%">
@@ -128,15 +129,67 @@ The switches you set stay in your tool's own settings files, so they keep workin
 ## Usage
 
 ```text
-loadout [options]
+loadout [options]            open the app
 
   --port <number>   port to listen on (default: any free port)
   --no-open         do not open the browser
   --demo            run on made-up sample data; your own files are not read or changed
   --help            show this text
+
+loadout <command> [options]  work from the terminal (see below)
 ```
 
-Try `node bin/loadout.js --demo` first if you want to click around without touching your setup. Opened by itself, the demo page lists projects that do not exist on your machine. With your own setup it lists your real ones.
+Try `node bin/loadout.js --demo` first if you want to click around without touching your setup. The demo lists projects such as `video-studio` that do not exist on your machine. Without `--demo` it lists your real ones. Starting the app with `--demo` resets the sample data; the terminal commands keep it between runs, so you can follow a change with a `list`. Delete `~/.loadout/demo` to start over.
+
+### From the terminal
+
+Every command that changes something makes the same edit as the page. **Undo** lives inside the running app and a command exits when it is done, so to reverse a terminal change use `loadout reset` (it removes all of that project's own switches) or set the item back with `loadout on`. `--dry-run` shows the edit first.
+
+```text
+See what you have
+  loadout list                     skills and plugins in this project, with token cost
+  loadout tools                    every AI tool found, with its skills, plugins, servers, projects
+  loadout projects                 projects from Claude Code, Codex and Antigravity
+  loadout mcp                      MCP servers across the three tools
+
+Change it (Claude Code skills and plugins)
+  loadout only <name...>           off everywhere, on in this project
+  loadout off <name...>            switch off in this project
+  loadout on <name...>             switch on in this project
+  loadout set <mode> <name...>     on, off, name-only, user-invocable-only or inherit
+  loadout reset                    remove this project's own switches
+
+Options
+  -p, --project <name|folder>      the project to look at or change (default: the folder you are in)
+  -g, --global                     ignore the folder you are in; use the defaults
+  -n, --dry-run                    show what would change and change nothing
+      --json                       machine-readable output for list, tools, projects and mcp
+```
+
+Run a command inside a project folder and it works on that project. Elsewhere, or with `--global`, `list`, `off`, `on` and `set` use the defaults that every project starts from. `only` and `reset` always need a project. A name can be shortened when it is unambiguous (`loadout only three`).
+
+```text
+$ cd video-studio
+$ loadout list
+Claude Code skills and plugins in video-studio
+
+NAME           KIND    TOKENS  STATE  SET AT   FROM
+three-js       plugin     117  on     default  plugin directory
+seo-kit        plugin      71  on     default  plugin directory
+...
+~409 tokens of descriptions load in video-studio (9 of 9 on).
+
+$ loadout only three-js seo-kit
+Set three-js: off everywhere (default)
+Set three-js: on in video-studio
+Set seo-kit: off everywhere (default)
+Set seo-kit: on in video-studio
+
+video-studio: ~409 tokens, unchanged
+Other projects, by default: ~389 -> ~201 tokens (-188)
+```
+
+A folder that no tool has opened yet can be named by its path: `loadout only three-js --project ./new-site`. The commands that change things work on Claude Code skills and plugins, which is where the per-project switches are. `loadout mcp` only lists servers; copying or switching them, and sharing skills between tools, are done in the app.
 
 ### Keep a skill to one project
 

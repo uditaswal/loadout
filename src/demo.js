@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 function build(home) {
-  const marker = path.join(home, '.switchboard-demo');
+  const marker = path.join(home, '.loadout-demo');
   if (fs.existsSync(home)) {
     if (!fs.existsSync(marker)) throw new Error(home + ' exists and was not made by the demo, so it was left alone.');
     fs.rmSync(home, { recursive: true, force: true });
@@ -15,7 +15,7 @@ function build(home) {
   };
   const skill = (dir, name, description, body = 'Follow the steps in this file.') =>
     write(`${dir}/${name}/SKILL.md`, `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`);
-  write('.switchboard-demo', 'Sample data. Safe to delete.\n');
+  write('.loadout-demo', 'Sample data. Safe to delete.\n');
 
   const synced = '.claude/plugins/synced/demo';
   write(`${synced}/.last-complete-round`, '');

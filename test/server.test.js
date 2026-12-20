@@ -22,7 +22,7 @@ const send = ({ method = 'POST', path = '/api/rpc', headers = {}, body }) => new
   request.end(body);
 });
 const call = (method, extra = {}) => send({
-  headers: { 'content-type': 'application/json', 'x-switchboard-token': app.token, ...extra },
+  headers: { 'content-type': 'application/json', 'x-loadout-token': app.token, ...extra },
   body: JSON.stringify({ method }),
 });
 
@@ -42,8 +42,8 @@ test('answers a call that carries the token', async () => {
 });
 
 test('refuses a missing or wrong token', async () => {
-  assert.strictEqual((await call('state', { 'x-switchboard-token': '' })).status, 401);
-  assert.strictEqual((await call('state', { 'x-switchboard-token': 'x'.repeat(app.token.length) })).status, 401);
+  assert.strictEqual((await call('state', { 'x-loadout-token': '' })).status, 401);
+  assert.strictEqual((await call('state', { 'x-loadout-token': 'x'.repeat(app.token.length) })).status, 401);
 });
 
 test('refuses another host name or origin', async () => {

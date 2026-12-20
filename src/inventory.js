@@ -2,7 +2,7 @@
 (function (root) {
   const node = typeof require !== 'undefined';
   const Toml = node ? require('./toml.js') : root.Toml;
-  const S = node ? require('./core.js') : root.Switchboard;
+  const S = node ? require('./core.js') : root.Core;
   const A = node ? require('./agents.js') : root.Agents;
   const M = node ? require('./mcp.js') : root.Mcp;
 

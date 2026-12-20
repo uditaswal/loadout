@@ -9,9 +9,9 @@
   let call = null;             // (method, args) => Promise, set by connect()
   let live = false;            // false while showing a saved snapshot
   let state = null;
-  let view = read('switchboard.view', 'overview');
+  let view = read('loadout.view', 'overview');
   if (!['overview', 'skills', 'map', 'agents', 'mcp'].includes(view)) view = 'overview';
-  let agentFilter = read('switchboard.agent', '');
+  let agentFilter = read('loadout.agent', '');
   let wantProject = null;      // set when a link jumps to one project, used by the next draw
   let wantScope = null;
   let openRow = null;
@@ -65,17 +65,17 @@
     const choices = [['', 'All', state.projects.length], ...ids.map((id) => [id, AGENT_NAMES[id], state.projects.filter((p) => p.agents.some((t) => t.id === id)).length])];
     $('agentFilter').replaceChildren(...choices.map(([id, name, n]) => el('button', {
       'aria-pressed': String(agentFilter === id), title: count(n, 'project'),
-      onclick: () => { agentFilter = id; write('switchboard.agent', id); openRow = null; render(); },
+      onclick: () => { agentFilter = id; write('loadout.agent', id); openRow = null; render(); },
     }, `${name} ${n}`)));
   }
 
   function jump(to, project) {
     if (project) {
-      if (!visibleProjects().some((p) => p.path === project)) { agentFilter = ''; write('switchboard.agent', ''); }
-      if (to === 'skills') { wantProject = project; write('switchboard.project', project); } else wantScope = project;
+      if (!visibleProjects().some((p) => p.path === project)) { agentFilter = ''; write('loadout.agent', ''); }
+      if (to === 'skills') { wantProject = project; write('loadout.project', project); } else wantScope = project;
     }
     view = to;
-    write('switchboard.view', to);
+    write('loadout.view', to);
     openRow = null;
     render();
   }
@@ -95,7 +95,7 @@
   }
   async function refresh() {
     cache.clear();
-    state = await call('state', { extra: read('switchboard.extra', []) });
+    state = await call('state', { extra: read('loadout.extra', []) });
   }
 
   function change(changes, label) {
@@ -445,7 +445,7 @@
     const visible = visibleProjects();
     const list = visible.map((p) => [p.path, projectLabel(p)]);
     const sample = visible.find((p) => /youtube|video/i.test(p.name)) || visible[0];
-    const remembered = wantProject || $('project').value || read('switchboard.project', '');
+    const remembered = wantProject || $('project').value || read('loadout.project', '');
     options($('project'), list, list.some(([v]) => v === remembered) ? remembered : sample ? sample.path : '');
     options($('scope'), [['', 'Global'], ...list], wantScope !== null ? wantScope : $('scope').value);
     wantProject = null;
@@ -620,14 +620,14 @@
     const fromLink = new URLSearchParams(location.hash.slice(1)).get('token');
     let token = fromLink;
     try {
-      if (fromLink) sessionStorage.setItem('switchboard.token', fromLink);
-      else token = sessionStorage.getItem('switchboard.token');
+      if (fromLink) sessionStorage.setItem('loadout.token', fromLink);
+      else token = sessionStorage.getItem('loadout.token');
     } catch { /* a reload will need the link again */ }
     if (fromLink) history.replaceState(null, '', location.pathname);
     return async (method, args) => {
       let response;
       try {
-        response = await fetch('/api/rpc', { method: 'POST', headers: { 'content-type': 'application/json', 'x-switchboard-token': token || '' }, body: JSON.stringify({ method, args }) });
+        response = await fetch('/api/rpc', { method: 'POST', headers: { 'content-type': 'application/json', 'x-loadout-token': token || '' }, body: JSON.stringify({ method, args }) });
       } catch { throw new Error('The app is not running any more. Start it again and open the new link.'); }
       const reply = await response.json();
       if (reply.error) throw new Error(reply.error);
@@ -647,7 +647,7 @@
         for (const { id, project, mode } of args.changes) {
           const item = saved.state.items.find((i) => i.id === id);
           const target = project ? saved.state.projects.find((p) => p.path === project).local : saved.state.user;
-          const next = window.Switchboard.edit(target, item, mode, !project);
+          const next = window.Core.edit(target, item, mode, !project);
           target.enabledPlugins = next.enabledPlugins || {};
           target.skillOverrides = next.skillOverrides || {};
           pending.set((project || '') + '|' + id, { item, project, mode });
@@ -706,24 +706,24 @@
   /* ---- controls ---- */
   const hostTheme = document.documentElement.getAttribute('data-theme');
   function theme(choice) {
-    write('switchboard.theme', choice);
+    write('loadout.theme', choice);
     const value = choice === 'auto' ? hostTheme : choice;
     value ? document.documentElement.setAttribute('data-theme', value) : document.documentElement.removeAttribute('data-theme');
     for (const button of $('theme').children) button.setAttribute('aria-pressed', String(button.dataset.themeChoice === choice));
   }
-  theme(read('switchboard.theme', 'auto'));
+  theme(read('loadout.theme', 'auto'));
   $('theme').onclick = (e) => { if (e.target.dataset.themeChoice) theme(e.target.dataset.themeChoice); };
 
   for (const button of document.querySelectorAll('.tabs button')) {
     button.onclick = () => {
       view = button.dataset.view;
-      write('switchboard.view', view);
+      write('loadout.view', view);
       openRow = null;
       $('error').hidden = true;
       render();
     };
   }
-  $('project').onchange = () => { write('switchboard.project', $('project').value); openRow = null; render(); };
+  $('project').onchange = () => { write('loadout.project', $('project').value); openRow = null; render(); };
   $('scope').onchange = () => { openRow = null; $('error').hidden = true; render(); };
   $('search').oninput = render;
   $('cloud').onchange = render;
@@ -734,7 +734,7 @@
   $('undo').onclick = () => guard(async () => { await call('undo'); await refresh(); });
   $('addButton').onclick = () => guard(async () => {
     const { extra } = await call('addProject', { path: $('addPath').value });
-    write('switchboard.extra', extra);
+    write('loadout.extra', extra);
     $('addPath').value = '';
     await refresh();
   });
@@ -756,5 +756,5 @@
     if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { e.preventDefault(); $('search').focus(); }
   });
 
-  connect().catch((error) => { headline('Skill switchboard', ''); fail(error); });
+  connect().catch((error) => { headline('Loadout', ''); fail(error); });
 })();

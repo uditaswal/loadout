@@ -1,6 +1,6 @@
 /* Skills across coding agents: where each one reads from, what is copied or linked, and the steps to change that. */
 (function (root) {
-  const S = typeof require !== 'undefined' ? require('./core.js') : root.Switchboard;
+  const S = typeof require !== 'undefined' ? require('./core.js') : root.Core;
 
   /* own: folders only this agent owns (first one receives new links). shared: reads .agents/skills.
      also: other agents' folders it reads too. */
@@ -16,7 +16,7 @@
   const NEEDS_LINK = ['claude', 'antigravity'];
 
   const CODEX_CONFIG = '~/.codex/config.toml';
-  const BACKUP_ROOT = '~/.skill-switchboard/removed';
+  const BACKUP_ROOT = '~/.loadout/removed';
 
   const norm = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const inside = (child, parent) => norm(child) === norm(parent) || norm(child).startsWith(norm(parent) + '/');
@@ -296,7 +296,7 @@
       if (set.size) json.exclude = [...set]; else delete json.exclude;
       after = JSON.stringify(json, null, 2) + '\n';
     }
-    if (existed && !(await fs.exists(file + '.switchboard-backup'))) await fs.copyFile(file, file + '.switchboard-backup');
+    if (existed && !(await fs.exists(file + '.loadout-backup'))) await fs.copyFile(file, file + '.loadout-backup');
     if (!existed) await fs.mkdir(parentOf(file), { recursive: true });
     await fs.writeFile(file, after, 'utf8');
     return { ...step, on: !step.on };

@@ -1,7 +1,7 @@
 /* MCP servers in Claude Code, Codex and Antigravity: read each format, convert between them, and edit in place. */
 (function (root) {
   const node = typeof require !== 'undefined';
-  const S = node ? require('./core.js') : root.Switchboard;
+  const S = node ? require('./core.js') : root.Core;
   const T = node ? require('./toml.js') : root.Toml;
 
   const TOOLS = [
@@ -284,7 +284,7 @@
   /* ---- editing ---- */
   async function save(fs, file, content) {
     const existed = await fs.exists(file);
-    if (existed && !(await fs.exists(file + '.switchboard-backup'))) await fs.copyFile(file, file + '.switchboard-backup');
+    if (existed && !(await fs.exists(file + '.loadout-backup'))) await fs.copyFile(file, file + '.loadout-backup');
     if (!existed) await fs.mkdir(file.slice(0, file.lastIndexOf('/')), { recursive: true });
     await fs.writeFile(file, content, 'utf8');
   }

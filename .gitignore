@@ -2,7 +2,7 @@ node_modules/
 # Built from your own inventory. Never commit it.
 dist/
 test/.tmp/
-*.switchboard-backup
+*.loadout-backup
 .claude/
 .taste-skill/
 .playwright-mcp/

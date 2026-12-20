@@ -53,7 +53,7 @@ test('shares a skill: one master, links for the agents that need them, old copie
   assert.ok(fs.lstatSync(box.file('.claude/skills/release-notes')).isSymbolicLink());
   assert.ok(fs.lstatSync(box.file('.gemini/config/skills/release-notes')).isSymbolicLink());
   assert.ok(!box.exists('.codex/skills/release-notes'));
-  assert.ok(box.exists('.skill-switchboard/removed'));
+  assert.ok(box.exists('.loadout/removed'));
   skills = await box.controller.skills({});
   assert.strictEqual(notes().cells.claude.how, 'linked');
   assert.strictEqual(notes().cells.codex.how, 'shared');

@@ -57,7 +57,7 @@ function start({ home, port = 0 } = {}) {
     if (request.method !== 'POST' || request.url !== '/api/rpc') return send(404, 'text/plain', 'Not found');
     const origin = request.headers.origin;
     if (origin && !hosts.some((h) => origin === 'http://' + h)) return json(403, { error: 'Wrong origin.' });
-    if (!sameText(request.headers['x-switchboard-token'] || '', token)) return json(401, { error: 'This tab is from an earlier run. Open the link printed in the terminal.' });
+    if (!sameText(request.headers['x-loadout-token'] || '', token)) return json(401, { error: 'This tab is from an earlier run. Open the link printed in the terminal.' });
     if (!String(request.headers['content-type']).startsWith('application/json')) return json(415, { error: 'Send JSON.' });
 
     try {

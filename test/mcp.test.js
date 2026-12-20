@@ -62,7 +62,7 @@ test('copies a server into another tool, then undoes it', async () => {
   assert.strictEqual(written.url, 'https://docs.example.com/mcp');
   assert.strictEqual(written.http_headers.Authorization, 'Bearer demo-value-not-a-real-token');
   assert.ok(box.text('.codex/config.toml').startsWith(before.trimEnd()), 'what was there stays as it was');
-  assert.strictEqual(box.text('.codex/config.toml.switchboard-backup'), before);
+  assert.strictEqual(box.text('.codex/config.toml.loadout-backup'), before);
   await box.controller.undo();
   assert.strictEqual(box.text('.codex/config.toml').trim(), before.trim());
 

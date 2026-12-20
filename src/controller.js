@@ -1,7 +1,7 @@
 /* The one API the screen talks to. The local server and the installed app both use it. */
 (function (root) {
   const node = typeof require !== 'undefined';
-  const S = node ? require('./core.js') : root.Switchboard;
+  const S = node ? require('./core.js') : root.Core;
   const A = node ? require('./agents.js') : root.Agents;
   const M = node ? require('./mcp.js') : root.Mcp;
   const I = node ? require('./inventory.js') : root.Inventory;

@@ -1,7 +1,7 @@
 /* Scanning and settings edits. Runs in the installed app (desktop.fs) and in Node (tests, snapshot). */
 (function (root) {
   const USER_SETTINGS = '~/.claude/settings.json';
-  const BACKUP_SUFFIX = '.switchboard-backup';
+  const BACKUP_SUFFIX = '.loadout-backup';
 
   const join = (...parts) => parts.join('/').replace(/\\/g, '/').replace(/([^:])\/{2,}/g, '$1/');
   const localFile = (project) => join(project, '.claude/settings.local.json');
@@ -234,5 +234,5 @@
 
   const api = { scan, apply, frontmatter, edit, effective, modeIn, fieldOf, localFile, USER_SETTINGS };
   if (typeof module !== 'undefined') module.exports = api;
-  else root.Switchboard = api;
+  else root.Core = api;
 })(this);

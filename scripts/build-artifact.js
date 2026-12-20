@@ -1,4 +1,4 @@
-// Builds dist/skill-switchboard.html: one file holding the app and a read-only snapshot of THIS computer.
+// Builds dist/loadout.html: one file holding the app and a read-only snapshot of THIS computer.
 // The result lists your own skills, servers and project folders. It is in .gitignore; do not share it.
 const fs = require('fs');
 const path = require('path');
@@ -9,7 +9,7 @@ const { assemble } = require('../src/assemble.js');
 const HEAD = '<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>';
 
 async function main() {
-  const env = nodeEnv(process.env.SWITCHBOARD_HOME || undefined);
+  const env = nodeEnv(process.env.LOADOUT_HOME || undefined);
   const controller = Controller.create(env);
   const state = await controller.state();
   const projects = [null, ...state.projects.map((p) => p.path)];
@@ -30,7 +30,7 @@ async function main() {
   const clean = JSON.parse(JSON.stringify(snapshot).replace(new RegExp(home, 'gi'), '~'));
 
   const page = assemble({ standalone: true, snapshot: clean }).replace('<!--__HEAD__-->', HEAD);
-  const out = path.join(__dirname, '..', 'dist', 'skill-switchboard.html');
+  const out = path.join(__dirname, '..', 'dist', 'loadout.html');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, page);
   console.log(`${state.items.length} items, ${state.projects.length} projects, ${Math.round(page.length / 1024)} KB -> ${out}`);

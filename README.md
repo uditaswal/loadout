@@ -1,6 +1,8 @@
-# Skill Switchboard
+# Loadout
 
-Decide which skills, plugins and MCP servers each AI coding tool loads, globally or per project. Works with Claude Code, Codex and Antigravity. Runs on your computer, has no dependencies and sends nothing anywhere.
+Choose which skills, plugins and MCP servers each project carries. Loadout shows what Claude Code, Codex and Antigravity load, what each item costs in context, and lets you switch it off globally or per project. It runs on your computer, has no dependencies and sends nothing anywhere.
+
+A loadout is the gear you equip before a mission: only what that mission needs, not everything you own.
 
 ![The Overview screen: every tool found on the machine, what each has installed, and the projects each one knows](docs/overview.png)
 
@@ -45,7 +47,7 @@ Claude Code resolves each switch in this order, most specific first:
 
 Skills have four levels: `on`, `name-only` (the name stays in the list, the description is dropped), `user-invocable-only` (costs no context; you start it by typing `/name`) and `off`. Plugins are on or off. "Only here" in this app writes `off` globally and `on` in one project, and removes stale overrides from other projects, so a skill ends up loaded in exactly the places you chose.
 
-Skill Switchboard reads the files for you, shows the cost of each item, and makes those edits safely.
+Loadout reads the files for you, shows the cost of each item, and makes those edits safely.
 
 ## What it does
 
@@ -88,9 +90,9 @@ All screenshots use the built-in sample data. The interface has dark and light t
 You need [Node.js](https://nodejs.org) 20 or newer. There is nothing else to install and no build step.
 
 ```bash
-git clone https://github.com/uditaswal/skill-switchboard.git
-cd skill-switchboard
-node bin/skill-switchboard.js
+git clone https://github.com/uditaswal/loadout.git
+cd loadout
+node bin/loadout.js
 ```
 
 Your browser opens on the app. Keep the terminal open while you use it and press `Ctrl+C` to stop.
@@ -98,15 +100,15 @@ Your browser opens on the app. Keep the terminal open while you use it and press
 To run it without cloning:
 
 ```bash
-npx github:uditaswal/skill-switchboard
+npx github:uditaswal/loadout
 ```
 
-To get a `skill-switchboard` command everywhere, run `npm install -g .` inside the cloned folder.
+To get a `loadout` command everywhere, run `npm install -g .` inside the cloned folder. The npm package is named `agentloadout` and the command it installs is `loadout`.
 
 ### Update
 
 ```bash
-cd skill-switchboard
+cd loadout
 git pull
 ```
 
@@ -117,16 +119,16 @@ If you installed the command with `npm install -g .`, run that again after pulli
 The tool installs nothing outside its own folder, so removal is short:
 
 1. Stop it with `Ctrl+C`.
-2. Delete the cloned folder, or run `npm uninstall -g skill-switchboard` if you installed it globally.
-3. Optional: delete `~/.skill-switchboard`. It holds the demo data and any skill folders you removed or replaced through the app. Look inside first if you might want one back.
-4. Optional: delete the `*.switchboard-backup` files next to your settings. They are the copies taken before the first change to each file.
+2. Delete the cloned folder, or run `npm uninstall -g agentloadout` if you installed it globally.
+3. Optional: delete `~/.loadout`. It holds the demo data and any skill folders you removed or replaced through the app. Look inside first if you might want one back.
+4. Optional: delete the `*.loadout-backup` files next to your settings. They are the copies taken before the first change to each file.
 
 The switches you set stay in your tool's own settings files, so they keep working after you remove the app. To undo them, use **Reset this project** and **Undo** before you uninstall, or restore a file from its backup.
 
 ## Usage
 
 ```text
-skill-switchboard [options]
+loadout [options]
 
   --port <number>   port to listen on (default: any free port)
   --no-open         do not open the browser
@@ -134,7 +136,7 @@ skill-switchboard [options]
   --help            show this text
 ```
 
-Try `node bin/skill-switchboard.js --demo` first if you want to click around without touching your setup. Opened by itself, the demo page lists projects that do not exist on your machine. With your own setup it lists your real ones.
+Try `node bin/loadout.js --demo` first if you want to click around without touching your setup. Opened by itself, the demo page lists projects that do not exist on your machine. With your own setup it lists your real ones.
 
 ### Keep a skill to one project
 
@@ -154,7 +156,7 @@ The shared folder holds the master copy. Edit it once and every agent sees the c
 
 ### Run it inside Claude (optional)
 
-`node scripts/build-artifact.js` writes `dist/skill-switchboard.html`, a single page you can ask Claude Code to publish as an artifact with desktop access. Installed as an app, it reads and changes your files. Opened in a browser, it shows a snapshot.
+`node scripts/build-artifact.js` writes `dist/loadout.html`, a single page you can ask Claude Code to publish as an artifact with desktop access. Installed as an app, it reads and changes your files. Opened in a browser, it shows a snapshot.
 
 That file lists your own skills, servers and project folders. It is git-ignored. Do not share it.
 
@@ -183,7 +185,7 @@ A project counts for a tool if that tool has recorded it, or if the folder holds
 | Codex | A `[[skills.config]]` block with `enabled = false` in `~/.codex/config.toml` (global only) | `enabled = false` in the server's table (global only) |
 | Antigravity | The `exclude` list in `skills.json` (global or per project) | `"disabled": true` in `mcp_config.json` (global or per project) |
 
-Copying, sharing and removing also touch the skill folders and server entries themselves. Folders you remove or replace are moved to `~/.skill-switchboard/removed/`.
+Copying, sharing and removing also touch the skill folders and server entries themselves. Folders you remove or replace are moved to `~/.loadout/removed/`.
 
 Token figures are estimates at roughly 4 characters per token, taken from each skill's name and description.
 
@@ -193,8 +195,8 @@ Token figures are estimates at roughly 4 characters per token, taken from each s
 - It makes no network requests and collects no data.
 - Values of environment variables and headers are never sent to the page. Secrets in URLs and command arguments are masked.
 - Changes that move or rewrite folders and servers list their file steps before anything runs. Switches apply at once.
-- A settings file is copied to `<name>.switchboard-backup` before its first change. A file that cannot be parsed is left untouched.
-- **Undo** reverses switches and MCP changes made since the app started. Skill folders that were moved or removed are not undone for you; they are in `~/.skill-switchboard/removed/`.
+- A settings file is copied to `<name>.loadout-backup` before its first change. A file that cannot be parsed is left untouched.
+- **Undo** reverses switches and MCP changes made since the app started. Skill folders that were moved or removed are not undone for you; they are in `~/.loadout/removed/`.
 - Copying an MCP server copies its keys into the destination file. The app warns you when that file is inside a project, where it could be committed.
 
 ## Limitations

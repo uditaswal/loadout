@@ -1,0 +1,17 @@
+{
+  "name": "skill-switchboard",
+  "version": "0.1.0",
+  "description": "See and control which skills, plugins and MCP servers load in Claude Code, Codex and Antigravity, globally or per project.",
+  "keywords": ["claude-code", "codex", "antigravity", "agent-skills", "mcp", "context"],
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/uditaswal/skill-switchboard.git" },
+  "bin": { "skill-switchboard": "bin/skill-switchboard.js" },
+  "files": ["bin", "src"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node bin/skill-switchboard.js",
+    "demo": "node bin/skill-switchboard.js --demo",
+    "test": "node --test",
+    "build:artifact": "node scripts/build-artifact.js"
+  }
+}

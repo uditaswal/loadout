@@ -1,0 +1,7 @@
+node_modules/
+# Built from your own inventory. Never commit it.
+dist/
+test/.tmp/
+*.switchboard-backup
+.claude/
+.taste-skill/

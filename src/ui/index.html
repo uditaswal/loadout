@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skill switchboard</title>
+<!--__HEAD__-->
+<style>
+/*__STYLES__*/
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <rect x="2" y="3" width="20" height="8" rx="4" class="mark-on"/><circle cx="18" cy="7" r="2.4" class="mark-knob-on"/>
+        <rect x="3" y="14" width="18" height="6" rx="3" class="mark-off"/><circle cx="6" cy="17" r="2.4" class="mark-knob-off"/>
+      </svg>
+      <span>Skill switchboard</span>
+    </div>
+    <nav class="tabs" aria-label="Views">
+      <button data-view="skills" aria-current="page">Skills</button>
+      <button data-view="map">Project map</button>
+      <button data-view="agents">Agents</button>
+      <button data-view="mcp">MCP servers</button>
+    </nav>
+    <div class="tools">
+      <button id="undo" class="ghost" hidden>Undo</button>
+      <button id="refresh" class="ghost" hidden>Reload</button>
+      <div class="seg" role="group" aria-label="Colour theme" id="theme">
+        <button data-theme-choice="auto">Auto</button>
+        <button data-theme-choice="light">Light</button>
+        <button data-theme-choice="dark">Dark</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="notice" id="mode" hidden><span id="modeText"></span><button id="modeButton" hidden></button></div>
+  <div class="notice danger" id="error" role="alert" hidden><span id="errorText"></span><button id="errorClose">Dismiss</button></div>
+
+  <div class="headline">
+    <div>
+      <h1 id="headline">Reading your settings</h1>
+      <p id="finding" class="muted"></p>
+    </div>
+    <label class="scope" id="projectLabel">Project <select id="project"></select></label>
+    <label class="scope" id="scopeLabel" hidden>Folders <select id="scope"></select></label>
+  </div>
+
+  <section class="budget" id="budget" aria-label="Context used by skill names and descriptions">
+    <div class="meter">
+      <span>Every project</span>
+      <div class="stack" id="globalBar"></div>
+      <span class="total"><b id="globalTokens"></b><small id="globalCount"></small></span>
+    </div>
+    <div class="meter">
+      <span id="projectBarLabel">This project</span>
+      <div class="stack" id="projectBar"></div>
+      <span class="total"><b id="projectTokens"></b><small id="projectCount"></small></span>
+    </div>
+    <div class="legend" id="legend" role="group" aria-label="Show one source"></div>
+  </section>
+
+  <div class="filters">
+    <input type="search" id="search" placeholder="Search by name or description" aria-label="Search">
+    <label id="cloudLabel" hidden><input type="checkbox" id="cloud"> Include claude.ai skills</label>
+    <button id="reset" hidden>Reset this project</button>
+    <button id="shareSame" hidden></button>
+  </div>
+
+  <div class="key" id="key" hidden></div>
+  <div class="panel" id="view" aria-live="polite"></div>
+
+  <details id="addBox" hidden><summary>A project is missing from the list</summary>
+    <p class="muted">The list holds the folders Claude Code has opened. Add any other by its full path.</p>
+    <div class="filters"><input type="text" id="addPath" placeholder="C:/path/to/project" aria-label="Project folder path"><button id="addButton">Add project</button></div>
+  </details>
+  <p class="muted small" id="footnote"></p>
+
+  <div id="pendingBox" hidden>
+    <p><b>Changes to apply</b> <span class="muted">Copy this into a Claude Code session, or run the app locally to apply changes with a click.</span></p>
+    <textarea id="pending" readonly aria-label="Changes to apply"></textarea>
+    <div class="filters"><button id="copy">Copy changes</button><button id="discard">Discard</button></div>
+  </div>
+</main>
+
+<dialog id="plan" aria-labelledby="planTitle">
+  <h2 id="planTitle"></h2>
+  <ol id="planSteps"></ol>
+  <ul id="planWarnings"></ul>
+  <p class="muted" id="planNote"></p>
+  <div class="filters end"><button id="planCancel">Cancel</button><button id="planRun" class="primary">Do it</button></div>
+</dialog>
+
+<div class="tray" id="tray" hidden>
+  <span id="selected"></span>
+  <button data-bulk="only">Only in this project</button>
+  <button data-bulk="everywhere">On everywhere</button>
+  <button data-bulk="nowhere">Off everywhere</button>
+  <button data-bulk="clear">Clear</button>
+</div>
+
+<!--__SCRIPTS__-->
+</body>
+</html>

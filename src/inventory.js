@@ -44,7 +44,9 @@
     for (const path of paths) {
       const tags = [];
       for (const agent of A.AGENTS) {
-        const isKnown = (known[agent.id] || []).some((p) => same(p, path));
+        /* A tool that wrote the exact spelling of another project is not credited to this one. */
+        const claims = (p) => (paths.some((other) => S.tidy(other) === S.tidy(p)) ? S.tidy(p) === S.tidy(path) : same(p, path));
+        const isKnown = (known[agent.id] || []).some(claims);
         let hasFolder = false;
         for (const marker of MARKERS[agent.id] || []) {
           if (await fs.exists(path + '/' + marker)) { hasFolder = true; break; }

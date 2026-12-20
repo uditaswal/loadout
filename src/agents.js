@@ -301,43 +301,56 @@
     return { ...step, on: !step.on };
   }
 
-  /* env: { fs, exec, platform, home }. Stops at the first failure and says how far it got. */
+  /* env: { fs, exec, platform, home }. Every copy is finished beside its target before anything is moved, so a
+     failed copy changes nothing. A failure later on puts moved folders back and says how far it got. */
   async function run(env, steps) {
     const { fs } = env;
     const batch = stamp();
-    let done = 0;
+    const staged = new Map();
+    const stashed = [];
     const undo = [];
+    let done = 0;
+    const keep = async (dir, label) => {
+      if (!(await exists(fs, dir))) return;
+      const dest = join(BACKUP_ROOT, batch, label);
+      try { await fs.mkdir(dest, { recursive: true }); await fs.rename(dir, join(dest, dir.split('/').pop())); } catch { /* the original error is what matters */ }
+    };
     try {
+      for (const step of steps) {
+        if (step.type !== 'copy') continue;
+        const staging = join(parentOf(step.to), '.' + step.to.split('/').pop() + '.loadout-partial');
+        if (await exists(fs, staging)) throw new Error(staging + ' is left from an earlier attempt. Move it away and try again.');
+        staged.set(step, staging);
+        await copyTree(fs, step.from, staging);
+      }
       for (const step of steps) {
         if (step.type === 'copy') {
           if (await exists(fs, step.to)) throw new Error(step.to + ' already exists, so nothing was copied over it.');
-          /* Copied beside the target and renamed into place, so a failure never leaves half a skill there. */
-          const staging = join(parentOf(step.to), '.' + step.to.split('/').pop() + '.loadout-partial');
-          try {
-            if (await exists(fs, staging)) throw new Error(staging + ' is left from an earlier attempt. Move it away and try again.');
-            await copyTree(fs, step.from, staging);
-            await fs.rename(staging, step.to);
-          } catch (error) {
-            if (await exists(fs, staging)) {
-              const dest = join(BACKUP_ROOT, batch, `${done}-unfinished-copy`);
-              try { await fs.mkdir(dest, { recursive: true }); await fs.rename(staging, join(dest, step.to.split('/').pop())); } catch { /* reported with the original error */ }
-            }
-            throw error;
-          }
+          await fs.rename(staged.get(step), step.to);
+          staged.delete(step);
         } else if (step.type === 'link') {
           if (await exists(fs, step.path)) throw new Error(step.path + ' already exists, so no link was made there.');
           await fs.mkdir(parentOf(step.path), { recursive: true });
           await makeLink(env, step.target, step.path);
         } else if (step.type === 'stash') {
           const dest = join(BACKUP_ROOT, batch, `${done}-${step.label}`);
+          const moved = join(dest, step.path.split('/').pop());
           await fs.mkdir(dest, { recursive: true });
-          await fs.rename(step.path, join(dest, step.path.split('/').pop()));
+          await fs.rename(step.path, moved);
+          stashed.push({ path: step.path, moved });
         } else undo.unshift(await toggle(fs, step));
         done++;
       }
     } catch (error) {
-      const moved = steps.slice(0, done).some((s) => s.type === 'stash');
-      throw new Error(`Stopped after ${done} of ${steps.length} steps. ${error.message}${moved ? ` Folders already moved are in ${BACKUP_ROOT}/${batch}.` : ''}`);
+      for (const dir of staged.values()) await keep(dir, 'unfinished-copy');
+      const stuck = [];
+      for (const s of stashed.reverse()) {
+        try { if (!(await exists(fs, s.path))) await fs.rename(s.moved, s.path); } catch { stuck.push(s.moved); }
+      }
+      for (const inverse of undo) { try { await toggle(fs, inverse); } catch { /* reported by the step that failed */ } }
+      const note = stashed.length ? (stuck.length ? ` Some moved folders could not be put back and are in ${BACKUP_ROOT}/${batch}.` : ' Folders that had been moved were put back.') : '';
+      const links = steps.slice(0, done).some((s) => s.type === 'link') ? ' Links already made were kept.' : '';
+      throw new Error(`Stopped after ${done} of ${steps.length} steps. ${error.message}${note}${links}`);
     }
     return undo;
   }

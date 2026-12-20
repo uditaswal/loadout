@@ -23,7 +23,9 @@ function wrapped(home, hooks = {}) {
     },
     writeFile: async (p, data, enc) => {
       if (hooks.beforeWrite) hooks.beforeWrite(p);
-      return real.writeFile(p, data, enc);
+      const out = await real.writeFile(p, data, enc);
+      if (hooks.afterWrite) hooks.afterWrite(p);
+      return out;
     },
     copyFile: async (a, b) => {
       if (hooks.beforeCopy) hooks.beforeCopy(a);
@@ -113,6 +115,9 @@ test('an Undo that fails because of the disk can be tried again', async () => {
 test('secrets in header arguments and in URL paths are hidden', () => {
   assert.deepStrictEqual(M.redactArgs(['--header', 'X-Api: abc123', '-H', 'Foo: bar baz', '--header=X-Thing: s3cret', '--port', '8080']),
     ['--header', 'X-Api: ••••', '-H', 'Foo: ••••', '--header=X-Thing: ••••', '--port', '8080']);
+  assert.deepStrictEqual(M.redactArgs(['--header', 'abc123']), ['--header', '••••'], 'a header value with no name is hidden too');
+  assert.strictEqual(M.redactUrl('https://example.com/mcp/abc123'), 'https://example.com/mcp/••••');
+  assert.strictEqual(M.redactUrl('https://host123.com/v1/mcp'), 'https://host123.com/v1/mcp', 'host names and version pieces are left alone');
   assert.strictEqual(M.redactUrl('https://example.com/mcp/abcdefghijklmnopqrstuvwxyz'), 'https://example.com/mcp/••••');
   assert.strictEqual(M.redactUrl('https://example.com/mcp/sk1234567890abcdefghij'), 'https://example.com/mcp/••••');
   assert.strictEqual(M.redactUrl('https://example.com/docs/a-long-descriptive-slug-here'), 'https://example.com/docs/a-long-descriptive-slug-here');
@@ -166,21 +171,159 @@ test('the home folder is never a project, even when a tool recorded it', async (
   await assert.rejects(() => box.controller.apply({ changes: [{ id: 'three-js@synced', project: box.home, mode: 'on' }] }), /not on the list/);
 });
 
-test('on a case-sensitive system two folders that differ only by case are two projects', async () => {
+/* A small in-memory file system: every path is a folder, and identity says which spellings are one folder. */
+const memory = (identity) => {
+  const none = async () => { throw new Error('missing'); };
+  return { exists: async () => true, readFile: none, readdir: async () => [], lstat: none, stat: async () => ({ isDirectory: true }), ...(identity ? { identity } : {}) };
+};
+
+test('folders that differ only by case are one project where the file system says so, and two where it does not', async () => {
   const made = process.platform;
   try {
     S.setPlatform('linux');
     assert.ok(!S.samePath('/work/App', '/work/app'));
-    const none = async () => { throw new Error('missing'); };
-    const memory = { exists: async () => true, readFile: none, readdir: async () => [], stat: none, lstat: none };
-    const found = await S.scan(memory, ['/work/App', '/work/app', '/work/app/']);
-    assert.deepStrictEqual(found.projects.map((p) => p.path).sort(), ['/work/App', '/work/app']);
+    assert.deepStrictEqual((await S.scan(memory(), ['/work/App', '/work/app', '/work/app/'])).projects.map((p) => p.path).sort(), ['/work/App', '/work/app']);
+
+    S.setPlatform('darwin'); /* usually case-insensitive, but a volume can be case-sensitive: the file system decides */
+    const together = memory(async () => '1:100');
+    assert.strictEqual((await S.scan(together, ['/work/App', '/work/app'])).projects.length, 1, 'same folder under two spellings');
+    const apart = memory(async (p) => (p === '/work/App' ? '1:100' : '1:200'));
+    assert.deepStrictEqual((await S.scan(apart, ['/work/App', '/work/app'])).projects.map((p) => p.path).sort(), ['/work/App', '/work/app']);
+    assert.strictEqual((await S.scan(memory(), ['/work/App', '/work/app'])).projects.length, 1, 'with no identity to go on, case is ignored here');
+
+    const list = [{ path: '/work/app' }, { path: '/work/App' }];
+    assert.strictEqual(S.findPath(list, '/work/App', (p) => p.path), list[1], 'the exact spelling wins');
+    assert.strictEqual(S.findPath(list, 'C:\\nowhere', (p) => p.path), undefined);
     S.setPlatform('win32');
     assert.ok(S.samePath('C:\\Work\\App', 'c:/work/app/'));
-    assert.strictEqual((await S.scan(memory, ['/work/App', '/work/app'])).projects.length, 1);
   } finally {
     S.setPlatform(made);
   }
+});
+
+test('a tool that recorded one spelling is credited to that project only', async () => {
+  const Inventory = require('../src/inventory.js');
+  const none = { exists: async () => false };
+  const tags = await Inventory.tag(none, ['/work/App', '/work/app'], { claude: ['/work/App'] });
+  assert.deepStrictEqual(tags['/work/App'].map((t) => t.id), ['claude']);
+  assert.deepStrictEqual(tags['/work/app'], []);
+});
+
+test('only folders count as projects, whether typed in or found in a tool\'s history', async () => {
+  const box = sandbox('safe-folders');
+  fs.writeFileSync(onDisk(box, 'notes.txt'), 'hello');
+  const file = onDisk(box, '.claude.json');
+  const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+  json.projects[`${box.home}/notes.txt`] = {};
+  fs.writeFileSync(file, JSON.stringify(json));
+  await assert.rejects(() => box.controller.addProject({ path: `${box.home}/notes.txt` }), /No folder at/);
+  assert.ok(!(await box.controller.state()).projects.some((p) => p.name === 'notes.txt'));
+});
+
+test('rollback never writes over a file somebody else changed in the meantime', async () => {
+  const box = sandbox('safe-rollback-external');
+  fs.mkdirSync(onDisk(box, '.claude'), { recursive: true });
+  const global = onDisk(box, '.claude/settings.json');
+  fs.writeFileSync(global, JSON.stringify({ other: 1 }));
+  const env = wrapped(box.home, {
+    beforeWrite: (p) => {
+      if (!p.endsWith('settings.local.json')) return;
+      fs.writeFileSync(global, JSON.stringify({ other: 2 }));
+      throw new Error('disk is full');
+    },
+  });
+  const item = await itemNamed(box.controller, 'three-js');
+  await assert.rejects(
+    () => S.apply(env.fs, [{ item, project: null, mode: 'off' }, { item, project: box.project('video-studio'), mode: 'on' }]),
+    /disk is full.*keep the new setting.*changed by something else/);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(global, 'utf8')), { other: 2 }, 'the newer edit is still there');
+});
+
+test('replacing a shared skill that cannot be copied leaves the active one where it was', async () => {
+  const box = sandbox('safe-replace');
+  const shared = onDisk(box, '.agents/skills/demo');
+  const other = onDisk(box, '.claude/skills/demo');
+  for (const [dir, text] of [[shared, 'old'], [other, 'new']]) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: demo\ndescription: ${text}\n---\n`);
+  }
+  fs.writeFileSync(path.join(other, 'zz-broken.txt'), 'x');
+  const slash = (p) => p.replace(/\\/g, '/');
+  const steps = [{ type: 'stash', path: slash(shared), label: 'shared' }, { type: 'copy', from: slash(other), to: slash(shared) }, { type: 'stash', path: slash(other), label: 'claude' }];
+
+  let fail = true;
+  const env = wrapped(box.home, { beforeCopy: (a) => { if (fail && a.endsWith('zz-broken.txt')) throw new Error('cannot read this file'); } });
+  await assert.rejects(() => A.run(env, steps), /Stopped after 0 of 3 steps\. cannot read this file/);
+  assert.match(fs.readFileSync(path.join(shared, 'SKILL.md'), 'utf8'), /description: old/, 'the active shared skill never moved');
+  assert.ok(fs.existsSync(other), 'the other copy is where it was');
+
+  fail = false;
+  await A.run(env, steps);
+  assert.match(fs.readFileSync(path.join(shared, 'SKILL.md'), 'utf8'), /description: new/);
+  assert.ok(!fs.existsSync(other));
+});
+
+test('a failure after folders were moved puts them back', async () => {
+  const box = sandbox('safe-putback');
+  const moved = onDisk(box, 'elsewhere/skill-a').replace(/\\/g, '/');
+  fs.mkdirSync(moved, { recursive: true });
+  fs.writeFileSync(path.join(moved, 'SKILL.md'), 'a');
+  const taken = onDisk(box, 'elsewhere/taken').replace(/\\/g, '/');
+  fs.mkdirSync(taken, { recursive: true });
+  const env = nodeEnv(box.home);
+  await assert.rejects(
+    () => A.run(env, [{ type: 'stash', path: moved, label: 'x' }, { type: 'link', target: moved, path: taken }]),
+    /Stopped after 1 of 2 steps\..*already exists.*Folders that had been moved were put back/);
+  assert.ok(fs.existsSync(path.join(moved, 'SKILL.md')), 'the folder is back');
+});
+
+test('undo restores the exact entry, including having none, and refuses if it is no longer what was written', async () => {
+  const box = sandbox('safe-exact');
+  const env = nodeEnv(box.home);
+  const item = { kind: 'plugin', key: 'demo@market', name: 'demo', source: 'marketplace' };
+  const file = onDisk(box, '.claude/settings.json');
+
+  const { effects } = await S.apply(env.fs, [{ item, project: null, mode: 'off' }]);
+  assert.deepStrictEqual([effects[0].before, effects[0].after], [{ present: false }, { present: true, value: false }]);
+  const inverse = effects.map((e) => ({ item, project: e.project, raw: e.before, expect: e.after }));
+
+  fs.writeFileSync(file, JSON.stringify({ enabledPlugins: { 'demo@market': true } }));
+  await assert.rejects(() => S.apply(env.fs, inverse), (error) => error.conflict && /changed outside Loadout/.test(error.message));
+  assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).enabledPlugins['demo@market'], true, 'left alone');
+
+  fs.writeFileSync(file, JSON.stringify({ enabledPlugins: { 'demo@market': false } }));
+  await S.apply(env.fs, inverse);
+  assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).enabledPlugins, undefined, 'back to no entry, not an explicit true');
+});
+
+test('an outside edit made right after Loadout wrote cannot be taken for Loadout\'s own change', async () => {
+  const box = sandbox('safe-after-write');
+  const file = onDisk(box, '.claude/settings.json');
+  let armed = false;
+  const env = wrapped(box.home, {
+    afterWrite: (p) => {
+      if (!armed || p !== '~/.claude/settings.json') return;
+      armed = false;
+      fs.writeFileSync(file, JSON.stringify({ skillOverrides: { 'release-notes': 'name-only' } }));
+    },
+  });
+  const controller = Controller.create(env);
+  const item = (await controller.state()).items.find((i) => i.name === 'release-notes');
+  armed = true;
+  await controller.apply({ changes: [{ id: item.id, project: null, mode: 'off' }], label: 'release-notes off' });
+  await assert.rejects(() => controller.undo(), /changed outside Loadout/);
+  assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).skillOverrides['release-notes'], 'name-only');
+});
+
+test('copying a server into a project warns about anything that could be a credential', async () => {
+  const box = sandbox('safe-warn');
+  const file = onDisk(box, '.claude.json');
+  const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+  json.mcpServers = { ...json.mcpServers, leaky: { type: 'http', url: 'https://example.com/mcp/abc123' }, fine: { type: 'http', url: 'https://example.com/v1/mcp' } };
+  fs.writeFileSync(file, JSON.stringify(json));
+  const warnings = async (name) => (await box.controller.plan({ intent: { kind: 'mcp', name, tool: 'codex', project: box.project('billing-api'), action: 'copy', from: 'claude' } })).warnings;
+  assert.ok((await warnings('leaky')).some((w) => /secret values/.test(w)));
+  assert.ok(!(await warnings('fine')).some((w) => /secret values/.test(w)));
 });
 
 test('a folder path is never mistaken for the name of a project that starts the same way', async () => {

@@ -38,6 +38,11 @@ function nodeEnv(home = os.homedir()) {
     copyFile: (a, b) => fsp.copyFile(real(a), real(b)),
     rename: (a, b) => fsp.rename(real(a), real(b)),
     realpath: (p) => fsp.realpath(real(p)),
+    /* The same folder reached by two spellings has the same identity; null when the file system does not say. */
+    identity: async (p) => {
+      const s = await fsp.stat(real(p), { bigint: true });
+      return s.ino ? `${s.dev}:${s.ino}` : null;
+    },
   };
 
   return {

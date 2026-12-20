@@ -76,7 +76,7 @@ function setAt(state, item, project) {
 /* ---- finding the project and the items the person means ---- */
 function findProject(projects, arg, cwd) {
   const abs = norm(path.resolve(cwd, arg));
-  const byPath = projects.find((p) => same(p.path, abs));
+  const byPath = Core.findPath(projects, abs, (p) => p.path);
   if (byPath) return { project: byPath };
   /* Something that looks like a folder is only ever a folder, never a name or the start of one. */
   if (/[\\/]/.test(arg) || arg.startsWith('.') || path.isAbsolute(arg) || /^[A-Za-z]:/.test(arg)) {
@@ -98,7 +98,7 @@ function findProject(projects, arg, cwd) {
 function fromCwd(projects, cwd) {
   let dir = norm(path.resolve(cwd));
   for (;;) {
-    const hit = projects.find((p) => same(p.path, dir));
+    const hit = Core.findPath(projects, dir, (p) => p.path);
     if (hit) return hit;
     const up = norm(path.dirname(dir));
     if (up === dir || !up) return null;
@@ -114,7 +114,9 @@ async function scope(controller, flags, cwd, wanted) {
     const found = findProject(state.projects, flags.project, cwd);
     if (found.project) return { state, project: found.project };
     state = await controller.state({ extra: [found.register] });
-    return { state, project: state.projects.find((p) => same(p.path, found.register)) };
+    const registered = Core.findPath(state.projects, found.register, (p) => p.path);
+    if (!registered) throw new Error(`${found.register} could not be used as a project.`);
+    return { state, project: registered };
   }
   const project = fromCwd(state.projects, cwd);
   if (!project && wanted === 'required') {

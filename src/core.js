@@ -11,6 +11,23 @@
     return caseless ? s.toLowerCase() : s;
   };
   const samePath = (a, b) => fold(a) === fold(b);
+  const tidy = (p) => String(p).replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '');
+  /* The exact spelling wins; only then a spelling that differs by case. */
+  const findPath = (list, path, get = (x) => x) => list.find((x) => tidy(get(x)) === tidy(path)) || list.find((x) => samePath(get(x), path));
+  /* Two spellings are one folder if the file system says so. Without that, case decides by platform. */
+  async function sameFolder(fs, a, b) {
+    if (tidy(a) === tidy(b)) return true;
+    if (fs.identity) {
+      try {
+        const [x, y] = await Promise.all([fs.identity(a), fs.identity(b)]);
+        if (x && y) return x === y;
+      } catch { /* fall back to the case rule */ }
+    }
+    return samePath(a, b);
+  }
+  const isFolder = async (fs, path) => {
+    try { return (await fs.stat(path)).isDirectory; } catch { return false; }
+  };
 
   const join = (...parts) => parts.join('/').replace(/\\/g, '/').replace(/([^:])\/{2,}/g, '$1/');
   const localFile = (project) => join(project, '.claude/settings.local.json');
@@ -161,9 +178,13 @@
       const path = raw.replace(/\\/g, '/').replace(/\/+$/, '');
       if (!path || /scratch-workspaces|\/AppData\/Local\/Temp\/|^\/tmp\//i.test(path)) continue;
       if (home && samePath(path, home)) continue;
-      if (!seen.has(fold(path)) && (await fs.exists(path))) seen.set(fold(path), path);
+      const group = seen.get(fold(path)) || [];
+      if (group.includes(path) || !(await isFolder(fs, path))) continue;
+      let alias = false;
+      for (const other of group) if (await sameFolder(fs, other, path)) { alias = true; break; }
+      if (!alias) seen.set(fold(path), [...group, path]);
     }
-    const names = [...seen.values()];
+    const names = [...seen.values()].flat();
     return names.map((path) => ({ path, name: path.split('/').pop() })).sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -212,6 +233,24 @@
     return (project && (modeIn(project.local, item) || modeIn(project.shared, item))) || modeIn(state.user, item) || 'on';
   }
 
+  const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object || {}, key);
+  /* What a settings object holds for one item: whether there is an entry at all, and its raw value. */
+  function entryOf(settings, item) {
+    const map = settings[fieldOf(item)] || {};
+    return hasOwn(map, item.key) ? { present: true, value: map[item.key] } : { present: false };
+  }
+  const sameEntry = (a, b) => a.present === b.present && JSON.stringify(a.value) === JSON.stringify(b.value);
+  function restore(settings, item, entry) {
+    const field = fieldOf(item);
+    const map = { ...(settings[field] || {}) };
+    if (entry.present) map[item.key] = entry.value;
+    else delete map[item.key];
+    const next = { ...settings };
+    if (Object.keys(map).length) next[field] = map;
+    else delete next[field];
+    return next;
+  }
+
   /* mode: on | off | name-only | user-invocable-only | inherit (removes the entry) */
   function edit(settings, item, mode, isUser) {
     const field = fieldOf(item);
@@ -225,7 +264,9 @@
     return next;
   }
 
-  /* changes: [{item, project: path|null, mode}]. Each file is read fresh, backed up once, then written. */
+  /* changes: [{item, project: path|null, mode}]. Each file is read fresh, backed up once, then written.
+     A change may instead carry raw (an exact entry to put back) and expect (what the entry must hold now).
+     Returns the files and, for each change, the entry before and after, for an exact undo. */
   async function apply(fs, changes) {
     const byFile = new Map();
     for (const change of changes) {
@@ -234,11 +275,19 @@
       byFile.get(file).push(change);
     }
     const planned = [];
+    const effects = [];
     for (const [file, group] of byFile) {
       const before = await rawOf(fs, file);
       let settings = parseJson(before, file);
-      for (const c of group) settings = edit(settings, c.item, c.mode, !c.project);
-      planned.push({ file, before, settings });
+      for (const c of group) {
+        const had = entryOf(settings, c.item);
+        if (c.expect && !sameEntry(had, c.expect)) {
+          throw Object.assign(new Error(`${c.item.name} was changed outside Loadout after this switch, so Undo left it alone.`), { conflict: true });
+        }
+        settings = c.raw ? restore(settings, c.item, c.raw) : edit(settings, c.item, c.mode, !c.project);
+        effects.push({ item: c.item, project: c.project || null, before: had, after: entryOf(settings, c.item) });
+      }
+      planned.push({ file, before, settings, wrote: JSON.stringify(settings, null, 2) + '\n' });
     }
     /* Claude Code and Loadout can both write these files. Nothing is written if one changed while we worked. */
     const changed = async ({ file, before }) => (await rawOf(fs, file)) !== before;
@@ -253,22 +302,25 @@
         if (await changed(p)) throw conflict(p.file);
         if (existed && !(await fs.exists(p.file + BACKUP_SUFFIX))) await fs.copyFile(p.file, p.file + BACKUP_SUFFIX);
         if (!existed) await fs.mkdir(p.file.slice(0, p.file.lastIndexOf('/')), { recursive: true });
-        await fs.writeFile(p.file, JSON.stringify(p.settings, null, 2) + '\n', 'utf8');
+        await fs.writeFile(p.file, p.wrote, 'utf8');
         written.push(p);
       }
     } catch (error) {
-      /* Put back what was already written, so a failure never leaves the switch half done. */
-      const failed = [];
+      /* Put back what was already written, but never over a file someone else has changed since. */
+      const kept = [];
       for (const p of written.reverse()) {
-        try { await fs.writeFile(p.file, p.before === null ? '{}\n' : p.before, 'utf8'); } catch { failed.push(p.file); }
+        try {
+          if ((await rawOf(fs, p.file)) !== p.wrote) { kept.push(`${p.file} (changed by something else, so left as it is)`); continue; }
+          await fs.writeFile(p.file, p.before === null ? '{}\n' : p.before, 'utf8');
+        } catch { kept.push(p.file); }
       }
-      if (failed.length) error.message += ` These files could not be put back and keep the new setting: ${failed.join(', ')}.`;
+      if (kept.length) error.message += ` These files keep the new setting: ${kept.join(', ')}.`;
       throw error;
     }
-    return planned.map((p) => p.file);
+    return { files: planned.map((p) => p.file), effects };
   }
 
-  const api = { fold, samePath, setPlatform, parseJson, rawOf, scan, apply, frontmatter, edit, effective, modeIn, fieldOf, localFile, USER_SETTINGS };
+  const api = { fold, tidy, samePath, findPath, sameFolder, isFolder, setPlatform, parseJson, rawOf, scan, apply, frontmatter, edit, effective, modeIn, fieldOf, localFile, USER_SETTINGS };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Core = api;
 })(this);

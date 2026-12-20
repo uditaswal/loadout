@@ -106,12 +106,19 @@
   const HEADER_FLAG = /^(-H|--headers?|--header-[\w-]+)$/i;
   const LOOKS_SECRET = (s) => /^(sk-|sk_|pk_|rk_|ghp_|gho_|github_pat_|xox[abp]-|AIza|ya29\.|eyJ|napi_|glpat-)/.test(s) || (/^[A-Za-z0-9_+=.-]{28,}$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s) && !/[.-].*\.(js|mjs|py|json)$/.test(s));
 
+  /* A URL path piece that could be a credential: digits mixed with letters, a long number, or a long unbroken token.
+     Over-hiding is the safe side; the same test drives the warning before a server is copied into a project. */
+  const credentialish = (part) => /^[A-Za-z0-9_-]+$/.test(part) && (
+    (part.length >= 6 && /[A-Za-z]/.test(part) && /\d/.test(part)) || /^\d{6,}$/.test(part) ||
+    (part.length >= 20 && (/\d/.test(part) || !/[-_]/.test(part))));
+
   function redactUrl(url) {
     return String(url)
       .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, `$1${MASK}@`)
       .replace(/([?&#][^=&#\s]+=)[^&#\s]+/g, `$1${MASK}`)
-      /* A long path piece that is one unbroken token, or has digits, is more likely a credential than a word. */
-      .replace(/\/([A-Za-z0-9_-]{20,})(?=\/|\?|#|$)/g, (whole, part) => (/\d/.test(part) || !/[-_]/.test(part) ? '/' + MASK : whole));
+      /* Only the path is looked at, never the host name. */
+      .replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)([^?#]*)/i, (whole, start, path) =>
+        start + path.replace(/\/([A-Za-z0-9_-]{6,})(?=\/|$)/g, (piece, part) => (credentialish(part) ? '/' + MASK : piece)));
   }
   function redactArgs(args) {
     let hideNext = false;
@@ -123,7 +130,7 @@
       headerNext = HEADER_FLAG.test(arg);
       if (hide) return MASK;
       /* The value of any header passed on the command line is hidden, whatever the header is called. */
-      if (header) return arg.replace(/^([^:=]+[:=]\s*)[\s\S]*$/, `$1${MASK}`);
+      if (header) return /^[^:=]+[:=]/.test(arg) ? arg.replace(/^([^:=]+[:=]\s*)[\s\S]*$/, `$1${MASK}`) : MASK;
       const flagged = arg.match(/^(--?headers?=)([\s\S]+)$/i);
       if (flagged) return flagged[1] + flagged[2].replace(/^([^:=]+[:=]\s*)[\s\S]*$/, `$1${MASK}`);
       const pair = arg.match(/^([\w.-]*)([=:]\s*)(.+)$/);
@@ -155,7 +162,7 @@
     } catch { /* reported below */ }
     throw new Error(`${file} is not valid JSON, so it was left untouched.`);
   }
-  const claudeKey = (json, project) => Object.keys(json.projects || {}).find((k) => norm(k) === norm(project));
+  const claudeKey = (json, project) => S.findPath(Object.keys(json.projects || {}), project);
 
   async function read(fs, tool, project, place) {
     if (tool === 'codex') {

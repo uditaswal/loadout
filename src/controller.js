@@ -33,7 +33,7 @@
     }
     function knownProject(state, path) {
       if (!path) return null;
-      const hit = state.projects.find((p) => S.samePath(p.path, path));
+      const hit = S.findPath(state.projects, path, (p) => p.path);
       if (!hit) throw new Error('That project folder is not on the list.');
       return hit.path;
     }
@@ -68,26 +68,10 @@
         if (item.required) throw new Error(item.name + ' is required by your organisation.');
         return { item, project: knownProject(found, project), mode };
       });
-      const inverse = resolved.map(({ item, project }) => {
-        const settings = project ? found.projects.find((p) => p.path === project).local : found.user;
-        return { item, project, mode: S.modeIn(settings, item) || (project ? 'inherit' : 'on') };
-      });
-      await S.apply(env.fs, resolved);
-
-      /* Undo only goes ahead if each setting still holds what this change wrote. */
-      const now = await scanned();
-      const settingsOf = (path) => (path ? now.projects.find((p) => S.samePath(p.path, path)).local : now.user);
-      const wrote = resolved.map(({ item, project }) => ({ item, project, mode: S.modeIn(settingsOf(project), item) }));
-      remember(String(label || 'the last switch change').slice(0, 120), async () => {
-        const fresh = await scanned();
-        for (const { item, project, mode } of wrote) {
-          const settings = project ? (fresh.projects.find((p) => S.samePath(p.path, project)) || {}).local : fresh.user;
-          if (!settings || S.modeIn(settings, item) !== mode) {
-            throw Object.assign(new Error(`${item.name} was changed outside Loadout after this switch, so Undo left it alone.`), { conflict: true });
-          }
-        }
-        await S.apply(env.fs, inverse);
-      }, true);
+      /* The write reports the exact entry before and after. Undo puts the first back, and only while the second is still there. */
+      const { effects } = await S.apply(env.fs, resolved);
+      const inverse = effects.map((e) => ({ item: e.item, project: e.project, raw: e.before, expect: e.after }));
+      remember(String(label || 'the last switch change').slice(0, 120), () => S.apply(env.fs, inverse), true);
       return state();
     }
 
@@ -182,7 +166,7 @@
 
     async function addProject({ path }) {
       const clean = String(path || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
-      if (!clean || !(await env.fs.exists(clean))) throw new Error('No folder at ' + clean);
+      if (!clean || !(await S.isFolder(env.fs, clean))) throw new Error('No folder at ' + clean);
       extra = [...new Set([...extra, clean])];
       return { extra };
     }

@@ -18,6 +18,7 @@ async function main() {
     snapshot.skills[project || ''] = await controller.skills({ project });
     snapshot.mcp[project || ''] = await controller.mcp({ project });
   }
+  snapshot.overview = await controller.overview();
   snapshot.skills['+cloud'] = await controller.skills({ project: null, cloud: true });
 
   state.undo = null;

@@ -9,7 +9,11 @@
   let call = null;             // (method, args) => Promise, set by connect()
   let live = false;            // false while showing a saved snapshot
   let state = null;
-  let view = read('switchboard.view', 'skills');
+  let view = read('switchboard.view', 'overview');
+  if (!['overview', 'skills', 'map', 'agents', 'mcp'].includes(view)) view = 'overview';
+  let agentFilter = read('switchboard.agent', '');
+  let wantProject = null;      // set when a link jumps to one project, used by the next draw
+  let wantScope = null;
   let openRow = null;
   let sourceFilter = '';
   let busy = false;
@@ -47,6 +51,34 @@
   };
   const current = () => state.projects.find((p) => p.path === $('project').value) || null;
   const scopePath = () => $('scope').value || null;
+
+  /* ---- tools and their projects ---- */
+  const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', cursor: 'Cursor', windsurf: 'Windsurf', copilot: 'Copilot' };
+  const AGENT_ORDER = Object.keys(AGENT_NAMES);
+  const visibleProjects = () => state.projects.filter((p) => !agentFilter || p.agents.some((t) => t.id === agentFilter));
+  const projectLabel = (p) => (p.agents.length ? `${p.name} (${p.agents.map((t) => AGENT_NAMES[t.id]).join(', ')})` : p.name);
+
+  function agentChips() {
+    const ids = AGENT_ORDER.filter((id) => state.projects.some((p) => p.agents.some((t) => t.id === id)));
+    if (agentFilter && !ids.includes(agentFilter)) agentFilter = '';
+    $('agentLabel').hidden = ids.length < 2;
+    const choices = [['', 'All', state.projects.length], ...ids.map((id) => [id, AGENT_NAMES[id], state.projects.filter((p) => p.agents.some((t) => t.id === id)).length])];
+    $('agentFilter').replaceChildren(...choices.map(([id, name, n]) => el('button', {
+      'aria-pressed': String(agentFilter === id), title: count(n, 'project'),
+      onclick: () => { agentFilter = id; write('switchboard.agent', id); openRow = null; render(); },
+    }, `${name} ${n}`)));
+  }
+
+  function jump(to, project) {
+    if (project) {
+      if (!visibleProjects().some((p) => p.path === project)) { agentFilter = ''; write('switchboard.agent', ''); }
+      if (to === 'skills') { wantProject = project; write('switchboard.project', project); } else wantScope = project;
+    }
+    view = to;
+    write('switchboard.view', to);
+    openRow = null;
+    render();
+  }
 
   /* ---- talking to the controller ---- */
   function fail(error) {
@@ -231,7 +263,7 @@
   /* ---- Project map ---- */
   function mapTable() {
     const head = [el('th', {}, 'Skill or plugin'), el('th', { class: 'p fit' }, el('span', {}, 'Everywhere')),
-      state.projects.map((p) => el('th', { class: 'p fit', title: p.path }, el('span', {}, p.name)))].flat();
+      visibleProjects().map((p) => el('th', { class: 'p fit', title: p.path }, el('span', {}, p.name)))].flat();
     const body = visibleItems().map((item) => {
       const cell = (project) => {
         const mode = effective(item, project);
@@ -244,9 +276,9 @@
         }));
       };
       return el('tr', {}, el('td', {}, el('div', { class: 'title' }, swatch(item.source), el('b', {}, item.name))),
-        item.project ? el('td', { class: 'c muted' }, '·') : cell(null), state.projects.map(cell));
+        item.project ? el('td', { class: 'c muted' }, '·') : cell(null), visibleProjects().map(cell));
     });
-    if (!body.length) body.push(emptyRow(state.projects.length + 2, 'Nothing matches.'));
+    if (!body.length) body.push(emptyRow(visibleProjects().length + 2, 'Nothing matches.'));
     return table('map', head, body);
   }
 
@@ -367,7 +399,7 @@
       el('div', { class: 'where' }, places), el('div', { class: 'actions' }, actionButtons(row.actions)))));
   }
 
-  const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+  const TOOL_NAMES = AGENT_NAMES;
   const toolName = (id) => TOOL_NAMES[id] || id;
 
   function mcpView(data) {
@@ -409,14 +441,20 @@
       button.dataset.view === view ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current');
     }
 
-    const list = state.projects.map((p) => [p.path, p.name]);
-    const sample = state.projects.find((p) => /youtube|video/i.test(p.name)) || state.projects[0];
-    const remembered = $('project').value || read('switchboard.project', '');
+    agentChips();
+    const visible = visibleProjects();
+    const list = visible.map((p) => [p.path, projectLabel(p)]);
+    const sample = visible.find((p) => /youtube|video/i.test(p.name)) || visible[0];
+    const remembered = wantProject || $('project').value || read('switchboard.project', '');
     options($('project'), list, list.some(([v]) => v === remembered) ? remembered : sample ? sample.path : '');
-    options($('scope'), [['', 'Global'], ...list], $('scope').value);
+    options($('scope'), [['', 'Global'], ...list], wantScope !== null ? wantScope : $('scope').value);
+    wantProject = null;
+    wantScope = null;
+    $('view').classList.toggle('plain', view === 'overview');
+    $('filters').hidden = view === 'overview';
 
     $('projectLabel').hidden = view !== 'skills' || !list.length;
-    $('scopeLabel').hidden = claudeView;
+    $('scopeLabel').hidden = claudeView || view === 'overview';
     $('budget').hidden = !claudeView;
     $('cloudLabel').hidden = view !== 'agents' || !!scopePath();
     $('key').hidden = view !== 'agents';
@@ -435,7 +473,9 @@
     $('reset').onclick = () => change(overridden.map((item) => ({ item, project: project.path, mode: 'inherit' })), `reset ${project.name}`);
     if (state.problems.length) fail(new Error(state.problems.join(' ')));
 
-    $('footnote').textContent = view === 'mcp'
+    $('footnote').textContent = view === 'overview'
+      ? 'Skills counts the standalone skills in a tool\'s own global folders. Skills that arrive inside a plugin are counted with the plugin. A tool counts as found when its settings folder exists.'
+      : view === 'mcp'
       ? 'Values of environment variables and headers are never shown. Servers that arrive with a Claude plugin or a claude.ai connector are not listed here. Restart a tool after changing its servers.'
       : view === 'agents'
         ? 'The shared folder is ~/.agents/skills. Codex, Cursor, Windsurf and Copilot read it; Claude Code and Antigravity get a link to it.'
@@ -457,6 +497,21 @@
       return;
     }
 
+    if (view === 'overview') {
+      try {
+        const [data, sk, mc] = await Promise.all([scoped('overview', {}), scoped('skills', { project: null, cloud: false }), scoped('mcp', { project: null })]);
+        if (mine !== drawing) return;
+        const scroll = $('view').scrollLeft;
+        $('view').replaceChildren(overviewView(data, attention(sk, mc)));
+        $('view').scrollLeft = scroll;
+      } catch (error) {
+        if (mine !== drawing) return;
+        headline('Overview', '');
+        $('view').replaceChildren(el('div', { class: 'empty' }, error.message));
+      }
+      return;
+    }
+
     const args = view === 'mcp' ? { project: scopePath() } : { project: scopePath(), cloud: $('cloud').checked && !scopePath() };
     try {
       const data = await scoped(view === 'mcp' ? 'mcp' : 'skills', args);
@@ -473,6 +528,73 @@
       headline(view === 'mcp' ? 'MCP servers' : 'Skills across your agents', '');
       $('view').replaceChildren(el('div', { class: 'empty' }, error.message));
     }
+  }
+
+  /* ---- Overview ---- */
+  function attention(sk, mc) {
+    const notes = [];
+    const loaded = state.items.filter((i) => !i.project && isLoaded(effective(i, null)));
+    const tokens = loaded.reduce((n, i) => n + cost(i, effective(i, null)), 0);
+    const biggest = [...loaded].sort((a, b) => b.tokens - a.tokens)[0];
+    if (tokens) notes.push({ text: `~${tokens.toLocaleString()} tokens of Claude Code skill descriptions load into every project by default. The largest is ${biggest.name} (${biggest.tokens.toLocaleString()}).`, to: 'skills', label: 'Trim per project' });
+    const drifted = sk.repeated - sk.identical;
+    if (drifted > 0) notes.push({ text: `${count(drifted, 'skill has', 'skills have')} copies that differ between tools.`, to: 'agents', label: 'Compare' });
+    if (sk.identical > 0) notes.push({ text: `${count(sk.identical, 'skill is', 'skills are')} copied into several folders unchanged.`, to: 'agents', label: 'Share one copy' });
+    const lonely = mc.rows.filter((r) => Object.keys(r.cells).length === 1).length;
+    if (lonely > 0 && mc.present.length > 1) notes.push({ text: `${count(lonely, 'MCP server is', 'MCP servers are')} set up in only one tool.`, to: 'mcp', label: 'Compare' });
+    const differ = mc.rows.filter((r) => r.differs).length;
+    if (differ > 0) notes.push({ text: `${count(differ, 'MCP server is', 'MCP servers are')} set up differently between tools.`, to: 'mcp', label: 'Compare' });
+    return notes;
+  }
+
+  function overviewView(data, notes) {
+    const found = data.agents.filter((a) => a.detected);
+    const shown = data.agents.filter((a) => !agentFilter || a.id === agentFilter);
+    const projects = data.projects.filter((p) => !agentFilter || p.agents.some((t) => t.id === agentFilter));
+    const several = data.projects.filter((p) => p.agents.length > 1).length;
+    headline(`${count(found.length, 'AI tool')} found on this computer`,
+      `${found.map((a) => a.name).join(', ') || 'None'}. ${count(data.projects.length, 'project')} listed, ${several} set up for more than one tool.`);
+
+    const group = (label, list, render, none) => [
+      el('span', { class: 'meta' }, label),
+      list === null ? el('span', { class: 'meta' }, none) : list.length ? el('div', { class: 'chips' }, list.map(render)) : el('span', { class: 'meta' }, 'None'),
+    ];
+    const chip = (name, off, title) => el('span', { class: 'chip' + (off ? ' off' : ''), title }, name);
+    const num = (n, extra) => el('td', { class: 'fit num' }, n === null ? '—' : String(n), extra ? el('span', { class: 'state' }, extra) : null);
+
+    const toolRows = shown.flatMap((a) => {
+      const offPlugins = a.plugins ? a.plugins.filter((p) => p.on === false).length : 0;
+      const row = el('tr', { class: a.detected ? '' : 'dim' },
+        el('td', {}, el('div', { class: 'title' }, nameButton('agent:' + a.id, a.name), a.detected ? null : el('span', { class: 'meta' }, 'not found'))),
+        a.detected ? [num(a.skills.length), num(a.plugins ? a.plugins.length : null, offPlugins ? offPlugins + ' off' : ''), num(a.mcp ? a.mcp.length : null), num(a.projects.length)]
+          : [num(null), num(null), num(null), num(null)]);
+      if (openRow !== 'agent:' + a.id) return [row];
+      const detail = el('tr', { class: 'detail' }, el('td', { colspan: 5 }, el('div', { class: 'inner' },
+        a.detected ? el('div', { class: 'where' }, [
+          ...group('Plugins', a.plugins, (p) => chip(p.name, p.on === false, p.from + (p.on === null ? ', installed' : '')), 'This tool has no plugin list here.'),
+          ...group('Skills', a.skills, (s) => chip(s.name, s.off, s.how)),
+          ...group('MCP servers', a.mcp, (m) => chip(m.name, m.off, m.transport), 'This tool is not managed here.'),
+          ...group('Projects', a.projects, (p) => chip(p.name, false, p.known ? 'Opened in ' + a.name : 'Has a ' + a.name + ' folder')),
+        ]) : el('p', { class: 'meta' }, 'The settings folder for this tool was not found on this computer.'))));
+      return [row, detail];
+    });
+    const tools = table('', [el('th', {}, 'Tool'), el('th', { class: 'fit num' }, 'Skills'), el('th', { class: 'fit num' }, 'Plugins'), el('th', { class: 'fit num' }, 'MCP servers'), el('th', { class: 'fit num' }, 'Projects')], toolRows);
+
+    const tag = (t) => el('span', { class: 'pill ' + (t.known ? 'linked' : 'via'), title: t.known ? AGENT_NAMES[t.id] + ' has opened this folder' : 'Has a ' + AGENT_NAMES[t.id] + ' folder' }, AGENT_NAMES[t.id]);
+    const projectRows = projects.map((p) => el('tr', {},
+      el('td', {}, el('b', {}, p.name)),
+      el('td', {}, el('div', { class: 'chips' }, p.agents.length ? p.agents.map(tag) : el('span', { class: 'meta' }, 'none'))),
+      el('td', { class: 'wide' }, el('span', { class: 'meta mono' }, p.where)),
+      el('td', { class: 'fit' }, el('span', { class: 'actions' },
+        el('button', { class: 'small-button', onclick: () => jump('skills', p.path) }, 'Skills'),
+        el('button', { class: 'small-button', onclick: () => jump('mcp', p.path) }, 'MCP')))));
+    if (!projectRows.length) projectRows.push(emptyRow(4, 'No projects match.'));
+    const places = table('', [el('th', {}, 'Project'), el('th', {}, 'Tools'), el('th', { class: 'wide' }, 'Folder'), el('th', { class: 'fit' }, '')], projectRows);
+
+    return el('div', { class: 'col' },
+      notes.length ? [el('h2', {}, 'Worth a look'), el('div', { class: 'notes' }, notes.map((n) => el('div', {}, el('span', {}, n.text), el('button', { class: 'small-button', onclick: () => jump(n.to) }, n.label))))] : null,
+      el('h2', {}, 'Tools'), el('div', { class: 'panel' }, tools),
+      el('h2', {}, 'Projects'), el('div', { class: 'panel' }, places));
   }
 
   function changeText() {
@@ -520,6 +642,7 @@
       if (method === 'state') return saved.state;
       if (method === 'skills') return saved.skills[args.project || (args.cloud ? '+cloud' : '')];
       if (method === 'mcp') return saved.mcp[args.project || ''];
+      if (method === 'overview') return saved.overview;
       if (method === 'apply') {
         for (const { id, project, mode } of args.changes) {
           const item = saved.state.items.find((i) => i.id === id);

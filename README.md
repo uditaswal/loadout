@@ -1,78 +1,87 @@
 # Skill Switchboard
 
-See every skill, plugin and MCP server your coding agents load, and decide where each one belongs. Works with Claude Code, Codex and Antigravity. Runs on your computer, has no dependencies and sends nothing anywhere.
+Decide which skills, plugins and MCP servers each AI coding tool loads, globally or per project. Works with Claude Code, Codex and Antigravity. Runs on your computer, has no dependencies and sends nothing anywhere.
 
-![The Skills screen in dark mode, showing what loads into one project](docs/skills-dark.jpg)
+![The Overview screen: every tool found on the machine, what each has installed, and the projects each one knows](docs/overview.png)
 
 ## The problem
 
-You install a set of 3D skills for a video project. The next morning they are loaded into your invoicing app too, and your blog, and every other folder you open. Most installs are global by default, so each new skill or plugin adds its description to every session, in every project, whether or not it is any use there.
+Most coding agents load their extensions on every session, in every project, whether or not that project needs them. The mechanics matter, because they decide what it costs you:
 
-That has three costs:
-
-- **Context.** Names and descriptions are read at the start of each session. The more you install, the less room is left for your code.
-- **Accuracy.** A long menu of irrelevant skills makes it easier for the agent to pick the wrong one.
-- **Upkeep.** If you use more than one agent, the same skill gets copied into several folders and the copies drift apart. MCP servers have to be set up again in each tool, in a different file format each time.
-
-The settings to fix this exist, but they are spread across JSON and TOML files that are tedious to edit by hand.
-
-## How it solves it
-
-Skill Switchboard reads those files and shows them as one screen of switches.
-
-| You want to | You do |
+| What | When it enters the context window |
 | --- | --- |
-| Keep a skill or plugin in one project only | Choose the project, press **Only here** |
-| Keep something available everywhere | Leave its **Everywhere** switch on |
-| See what each project loads | Open **Project map** |
-| Use one copy of a skill in every agent | Open **Agents**, press **Share with all agents** |
-| Set up an MCP server in another tool | Open **MCP servers**, press **Add** in that tool's column |
-| Take back a change | Press **Undo** |
+| A skill's **name and description** | At the start of every session where the skill is enabled |
+| A skill's **SKILL.md body** and bundled files | Only when the skill is actually used |
+| A **plugin** | All of its skills, commands and agents, plus any MCP server it bundles |
+| An **MCP server** | Its tool definitions (names, descriptions, JSON schemas), unless the client defers them |
 
-## Features
+The descriptions are the part you pay for up front. They have to be long enough for the model to know when to use the skill, so one is easily 100 tokens. As an illustration, thirty skills at 100 tokens each is about 3,000 tokens in the context before you type anything, and that cost repeats in every project and every session.
 
-**Skills and plugins (Claude Code)**
+Installing a skill globally is the default, so the cost grows with each install:
 
-- Lists your personal skills, project skills, marketplace plugins, uploaded plugins and claude.ai skills together.
-- Estimates the tokens each one adds, and totals them for every project and for one project.
-- Four levels per skill: on, name only, slash command only, off. Plugins are on or off.
-- Per-project overrides, bulk actions, search and filtering by source.
+- **Context and usage.** Those tokens sit in the window for the whole session. They leave less room for your code, and they count toward your usage limits or API cost on every request. Prompt caching makes the repeats cheaper, not free.
+- **Selection accuracy.** The model chooses a skill by reading the list of descriptions. A three.js skill in the list while you edit an invoicing API is noise, and every unrelated entry makes a wrong match more likely.
+- **Drift.** If you use more than one agent, the same skill ends up copied into several folders, the copies diverge, and each MCP server has to be configured again in a different file format.
 
-**Across agents**
+The fix is to sort what you install into scopes and load only what a project needs. The controls exist, but they are spread across JSON and TOML files in several places.
 
-- Shows which agents can see each skill, and flags copies whose contents differ.
-- Shares a skill through one master folder, `~/.agents/skills`, with links for the agents that do not read it.
-- Moves a global skill into a single project.
-- Turns skills off in Codex and Antigravity without deleting them.
+## The approach
 
-**MCP servers**
+Treat every skill, plugin and server as belonging to one of three scopes:
 
-- One table of servers across Claude Code, Codex and Antigravity, global or per project.
-- Copies a server from one tool to another, converting between JSON and TOML.
-- Turns servers off or removes them, and marks servers that are set up differently between tools.
+| Scope | What belongs there | Example |
+| --- | --- | --- |
+| **Global** | Small, general, used in most projects | Writing style, code review, art direction |
+| **Project** | Specific to one codebase or domain | Three.js, a payments API, a video editor |
+| **Off** | Installed but not needed now | Anything you used once |
 
-**The interface**
+Claude Code resolves each switch in this order, most specific first:
 
-- Dark, light or matching your system.
+```text
+<project>/.claude/settings.local.json   (yours, git-ignored)
+<project>/.claude/settings.json         (shared with the team)
+~/.claude/settings.json                 (global)
+```
+
+Skills have four levels: `on`, `name-only` (the name stays in the list, the description is dropped), `user-invocable-only` (costs no context; you start it by typing `/name`) and `off`. Plugins are on or off. "Only here" in this app writes `off` globally and `on` in one project, and removes stale overrides from other projects, so a skill ends up loaded in exactly the places you chose.
+
+Skill Switchboard reads the files for you, shows the cost of each item, and makes those edits safely.
+
+## What it does
+
+![The Skills screen: token cost per skill, with switches for everywhere and for this project](docs/skills-dark.png)
+
+**See everything**
+
+- **Overview.** Which AI tools are installed, and for each one its skills, plugins, MCP servers and projects. A "Worth a look" list points at what to fix first.
+- **Projects from every tool.** Projects are collected from Claude Code, Codex and Antigravity, and each one is tagged with the tools that know it. A tool filter limits every screen to one tool's projects.
+- **Project map.** A grid of what loads where.
+
+**Control it**
+
+- **Skills and plugins (Claude Code).** Per-item cost, global and per-project switches, "Only here", bulk actions, and a reset for one project.
+- **Skill sharing.** Shows which tools can see each skill and flags copies whose contents differ. Shares one master copy through `~/.agents/skills`, and moves a global skill into one project.
+- **MCP servers.** One table across the three tools, global or per project. Copy a server between tools (JSON and TOML are converted for you), turn it off, or remove it.
+- **Undo** for switches and MCP changes, and a preview of the file steps before anything is moved or rewritten.
 
 <p>
-  <img src="docs/skills-light.jpg" alt="The Skills screen in light mode" width="49%">
-  <img src="docs/agents.jpg" alt="The Agents screen, with one skill whose copies differ" width="49%">
+  <img src="docs/skills-light.png" alt="The Skills screen in light mode" width="49%">
+  <img src="docs/sharing.png" alt="The Skill sharing screen, with one skill whose copies differ" width="49%">
 </p>
 <p>
-  <img src="docs/mcp.jpg" alt="The MCP servers screen comparing three tools" width="49%">
+  <img src="docs/mcp.png" alt="The MCP servers screen comparing three tools" width="49%">
 </p>
 
-All screenshots use the built-in sample data.
+All screenshots use the built-in sample data. The interface has dark and light themes.
 
 ## Supported tools
 
-| Tool | Switch skills on and off | Share skills | MCP servers |
-| --- | --- | --- | --- |
-| Claude Code | Yes, globally and per project | Yes | Yes |
-| Codex | Yes, globally | Yes | Yes |
-| Antigravity | Yes | Yes | Yes |
-| Cursor, Windsurf, Copilot | No | Yes | No |
+| Tool | Skills on and off | Share skills | Plugins listed | MCP servers | Projects found |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | Yes, globally and per project | Yes | Yes | Yes | Yes |
+| Codex | Yes, globally | Yes | Yes | Yes | Yes |
+| Antigravity | Yes | Yes | Yes | Yes | Yes |
+| Cursor, Windsurf, Copilot | No | Yes | No | No | From their folders only |
 
 ## Install
 
@@ -92,7 +101,27 @@ To run it without cloning:
 npx github:uditaswal/skill-switchboard
 ```
 
-To have a `skill-switchboard` command available everywhere, run `npm install -g .` inside the cloned folder.
+To get a `skill-switchboard` command everywhere, run `npm install -g .` inside the cloned folder.
+
+### Update
+
+```bash
+cd skill-switchboard
+git pull
+```
+
+If you installed the command with `npm install -g .`, run that again after pulling. With `npx` there is nothing to update by hand, but npm may reuse a cached copy; `npm cache clean --force` makes the next run fetch the latest.
+
+### Uninstall
+
+The tool installs nothing outside its own folder, so removal is short:
+
+1. Stop it with `Ctrl+C`.
+2. Delete the cloned folder, or run `npm uninstall -g skill-switchboard` if you installed it globally.
+3. Optional: delete `~/.skill-switchboard`. It holds the demo data and any skill folders you removed or replaced through the app. Look inside first if you might want one back.
+4. Optional: delete the `*.switchboard-backup` files next to your settings. They are the copies taken before the first change to each file.
+
+The switches you set stay in your tool's own settings files, so they keep working after you remove the app. To undo them, use **Reset this project** and **Undo** before you uninstall, or restore a file from its backup.
 
 ## Usage
 
@@ -105,11 +134,11 @@ skill-switchboard [options]
   --help            show this text
 ```
 
-Try `node bin/skill-switchboard.js --demo` first if you want to click around without touching your setup.
+Try `node bin/skill-switchboard.js --demo` first if you want to click around without touching your setup. Opened by itself, the demo page lists projects that do not exist on your machine. With your own setup it lists your real ones.
 
 ### Keep a skill to one project
 
-1. On **Skills**, choose the project at the top right.
+1. On **Skills**, choose the project at the top right. The **Tool** filter next to it limits the list to one tool's projects.
 2. Find the skill or plugin and press **Only here**.
 
 It is now off globally and on in that project. Start a new session for the change to apply.
@@ -118,7 +147,7 @@ If a project is missing from the list, open **A project is missing from the list
 
 ### Keep one copy of a skill for all your agents
 
-1. On **Agents**, open the skill.
+1. On **Skill sharing**, open the skill.
 2. Press **Share with all agents**, read the list of file steps, then confirm.
 
 The shared folder holds the master copy. Edit it once and every agent sees the change.
@@ -127,20 +156,36 @@ The shared folder holds the master copy. Edit it once and every agent sees the c
 
 `node scripts/build-artifact.js` writes `dist/skill-switchboard.html`, a single page you can ask Claude Code to publish as an artifact with desktop access. Installed as an app, it reads and changes your files. Opened in a browser, it shows a snapshot.
 
-That file lists your own skills, servers and project folders. Do not share it.
+That file lists your own skills, servers and project folders. It is git-ignored. Do not share it.
 
 ## How it works
 
 The app is a small Node server with a page in front of it. It keeps no database: the screen is read from, and written to, the same files your tools already use.
 
+**Where it reads**
+
 | What | Files |
 | --- | --- |
-| Claude Code switches | `~/.claude/settings.json`, `<project>/.claude/settings.local.json` |
-| Claude Code MCP servers | `~/.claude.json`, `<project>/.mcp.json` |
-| Codex | `~/.codex/config.toml`, `<project>/.codex/config.toml` |
-| Antigravity | `~/.gemini/config/mcp_config.json`, `~/.gemini/config/skills.json`, `<project>/.agents/` |
+| Claude Code skills and plugins | `~/.claude/skills`, `<project>/.claude/skills`, `~/.claude/plugins`, plus the claude.ai items synced under `~/.claude` |
+| Codex skills and plugins | `~/.codex/skills`, and `[plugins."name@source"]` in `~/.codex/config.toml` |
+| Antigravity skills and plugins | `~/.gemini/config/skills`, and `plugins` in `~/.gemini/config/config.json` |
 | Shared skills | `~/.agents/skills`, `<project>/.agents/skills` |
-| Removed or replaced skill folders | `~/.skill-switchboard/removed/` |
+| MCP servers | `~/.claude.json`, `<project>/.mcp.json`, `[mcp_servers.*]` in `~/.codex/config.toml`, `~/.gemini/config/mcp_config.json`, `<project>/.agents/mcp_config.json` |
+| Projects | `projects` in `~/.claude.json`, `[projects.*]` in `~/.codex/config.toml`, `projects` in `~/.gemini/projects.json`, plus any folder that has a tool's own config folder in it |
+
+A project counts for a tool if that tool has recorded it, or if the folder holds that tool's config (`.claude`, `.codex`, `.agents/mcp_config.json`, `.cursor` and so on). Your home folder and temporary folders are skipped, and a project must exist on disk to be listed.
+
+**Where it writes**
+
+| | Skill or plugin | MCP server |
+| --- | --- | --- |
+| Claude Code | `skillOverrides` or `enabledPlugins` in `.claude/settings.local.json` (project) or `~/.claude/settings.json` (global) | `disabledMcpServers` for the project in `~/.claude.json`, or `disabledMcpjsonServers` for servers from `.mcp.json` |
+| Codex | A `[[skills.config]]` block with `enabled = false` in `~/.codex/config.toml` (global only) | `enabled = false` in the server's table (global only) |
+| Antigravity | The `exclude` list in `skills.json` (global or per project) | `"disabled": true` in `mcp_config.json` (global or per project) |
+
+Copying, sharing and removing also touch the skill folders and server entries themselves. Folders you remove or replace are moved to `~/.skill-switchboard/removed/`.
+
+Token figures are estimates at roughly 4 characters per token, taken from each skill's name and description.
 
 ## Safety and privacy
 
@@ -156,10 +201,11 @@ The app is a small Node server with a page in front of it. It keeps no database:
 
 - Tested on Windows 11. macOS and Linux have not been tried by hand yet.
 - MCP files written for Codex and Claude Code were read back with their command line tools. Antigravity support follows its documented file format and has not been checked against the app.
-- Token figures are estimates from the length of each name and description. Run `/context` in a session for the measured number.
+- Token figures are estimates. Run `/context` in a session for the measured number.
 - MCP servers that arrive with a Claude plugin or a claude.ai connector are not listed.
 - Claude Code has no global off switch for an MCP server. Turn it off per project, or remove it.
-- Codex reads a project's `.codex/config.toml` only if you have marked the project as trusted.
+- Codex skill and MCP switches are global. Codex reads a project's `.codex/config.toml` only if you have marked the project as trusted.
+- Plugin lists for Codex and Antigravity are read-only for now.
 - The switches affect Claude Code, including the Code tab of the desktop app. They do not change claude.ai chat.
 - These file formats belong to other vendors and can change.
 

@@ -7,7 +7,7 @@ const item = (state, name) => state.items.find((i) => i.name === name);
 
 test('lists skills and plugins with their context cost', async () => {
   const state = await sandbox('list').controller.state();
-  assert.deepStrictEqual(state.projects.map((p) => p.name), ['billing-api', 'shop-website', 'video-studio']);
+  assert.deepStrictEqual(state.projects.map((p) => p.name), ['billing-api', 'mobile-app', 'shop-website', 'video-studio']);
   assert.strictEqual(item(state, 'three-js').skills.length, 3);
   assert.strictEqual(item(state, 'design-taste').source, 'upload');
   assert.strictEqual(item(state, 'spreadsheets').source, 'account');

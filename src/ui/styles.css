@@ -121,8 +121,17 @@ tr.detail, tr.detail:hover { background: var(--raised); }
 .detail td { padding: 14px 16px 16px; }
 .detail .inner { position: sticky; left: 16px; max-width: calc(100vw - 90px); display: flex; flex-direction: column; gap: 10px; }
 .detail p { max-width: 72ch; }
+.panel.plain { background: none; border: 0; overflow: visible; }
+.col { display: flex; flex-direction: column; gap: 12px; }
+.col h2 { margin-top: 10px; }
+.notes { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.notes > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+.notes > div:last-child { border-bottom: 0; }
+.chip.off { color: var(--muted); text-decoration: line-through; }
+tr.dim td { color: var(--muted); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font: 12px var(--mono); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
+.fit .actions { flex-wrap: nowrap; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .actions button, .actions select { font-size: 12px; height: 28px; }
 .where { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 4px 12px; }
@@ -168,6 +177,7 @@ details > p, details > .filters { margin-top: 8px; }
   .meter { grid-template-columns: minmax(0, 1fr) auto; }
   .meter .stack { grid-column: 1 / -1; order: 3; }
   .wide { display: none; }
+  .scope { flex-wrap: wrap; }
   th, td { padding: 8px; }
   .where { grid-template-columns: minmax(0, 1fr); }
 }

@@ -5,7 +5,7 @@ const Controller = require('./controller.js');
 const { nodeEnv } = require('./nodefs.js');
 const { assemble } = require('./assemble.js');
 
-const METHODS = ['state', 'apply', 'skills', 'mcp', 'plan', 'run', 'undo', 'addProject'];
+const METHODS = ['state', 'overview', 'apply', 'skills', 'mcp', 'plan', 'run', 'undo', 'addProject'];
 const BODY_LIMIT = 1024 * 1024;
 
 const sameText = (a, b) => {

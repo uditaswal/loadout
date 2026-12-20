@@ -53,8 +53,9 @@ function build(home) {
   skill('.agents/skills', 'commit-style', 'Write short, specific commit messages that say why. Use when committing.');
   for (const dir of ['.cursor', '.gemini/config', '.codex']) fs.mkdirSync(path.join(home, dir), { recursive: true });
 
-  const projects = ['video-studio', 'shop-website', 'billing-api'].map((n) => path.join(home, 'projects', n).replace(/\\/g, '/'));
+  const projects = ['video-studio', 'shop-website', 'billing-api', 'mobile-app'].map((n) => path.join(home, 'projects', n).replace(/\\/g, '/'));
   for (const project of projects) fs.mkdirSync(project, { recursive: true });
+  fs.mkdirSync(path.join(projects[3], '.codex'), { recursive: true });
   skill('projects/video-studio/.claude/skills', 'render-presets', 'Export presets for vertical and widescreen video in this studio.');
 
   write('.claude.json', {
@@ -68,10 +69,26 @@ function build(home) {
       [projects[2]]: {},
     },
   });
+  /* mobile-app is known only to Codex and Antigravity, so it is missing from the Claude list. */
   write('.codex/config.toml', [
     'model = "example-model"',
     '',
     '# Docs for any library',
+    `[projects.'${projects[0].replace(/\//g, '\\')}']`,
+    'trust_level = "trusted"',
+    '',
+    `[projects.'${projects[3].replace(/\//g, '\\')}']`,
+    'trust_level = "trusted"',
+    '',
+    '[plugins."documents@primary-runtime"]',
+    'enabled = true',
+    '',
+    '[plugins."browser@bundled"]',
+    'enabled = true',
+    '',
+    '[plugins."slack@curated"]',
+    'enabled = false',
+    '',
     '[mcp_servers.library-docs]',
     'command = "npx"',
     'args = ["-y", "@upstash/context7-mcp"]',
@@ -82,6 +99,8 @@ function build(home) {
     'enabled = false',
     '',
   ].join('\n'));
+  write('.gemini/projects.json', { projects: Object.fromEntries([projects[1], projects[3]].map((p) => [p.toLowerCase().replace(/\//g, '\\'), {}])) });
+  write('.gemini/config/config.json', { plugins: { swarm: { enabled: false } } });
   write('.gemini/config/mcp_config.json', {
     mcpServers: { 'library-docs': { command: 'npx', args: ['-y', '@upstash/context7-mcp@1.0.0'] } },
   });

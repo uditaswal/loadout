@@ -4,6 +4,7 @@
   const S = node ? require('./core.js') : root.Switchboard;
   const A = node ? require('./agents.js') : root.Agents;
   const M = node ? require('./mcp.js') : root.Mcp;
+  const I = node ? require('./inventory.js') : root.Inventory;
 
   const MODES = ['on', 'off', 'name-only', 'user-invocable-only', 'inherit'];
   const clip = (text, length = 240) => (text.length > length ? text.slice(0, length - 3) + '...' : text);
@@ -19,7 +20,16 @@
     const homePattern = home && new RegExp(home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), env.platform === 'win32' ? 'gi' : 'g');
     const short = (text) => (homePattern ? String(text).replace(homePattern, '~') : String(text));
 
-    const scanned = () => S.scan(env.fs, extra);
+    /* Folders any of the tools has opened are listed too, with the tools that know each one. */
+    async function scanned() {
+      const known = await I.registered(env.fs, home);
+      const found = await S.scan(env.fs, [...extra, ...known.codex, ...known.antigravity]);
+      Object.defineProperty(found, 'known', { value: known });
+      return found;
+    }
+    async function tags(found) {
+      return I.tag(env.fs, found.projects.map((p) => p.path), found.known);
+    }
     function knownProject(state, path) {
       if (!path) return null;
       if (!state.projects.some((p) => p.path === path)) throw new Error('That project folder is not on the list.');
@@ -33,7 +43,16 @@
     async function state(args = {}) {
       if (Array.isArray(args.extra)) extra = args.extra.filter((p) => typeof p === 'string').slice(0, 100);
       const found = await scanned();
-      return { ...found, problems: found.problems.map(short), undo: history.length ? history[history.length - 1].label : null };
+      const by = await tags(found);
+      const projects = found.projects.map((p) => ({ ...p, agents: by[p.path] }));
+      return { ...found, projects, problems: found.problems.map(short), undo: history.length ? history[history.length - 1].label : null };
+    }
+
+    async function overview() {
+      const found = await scanned();
+      const view = await I.overview(env.fs, found, await tags(found), short);
+      for (const agent of view.agents) for (const project of agent.projects) delete project.path;
+      return view;
     }
 
     /* changes: [{ id, project, mode }] */
@@ -144,7 +163,7 @@
       return { extra };
     }
 
-    return { state, apply, skills, mcp, plan, run, undo, addProject };
+    return { state, overview, apply, skills, mcp, plan, run, undo, addProject };
   }
 
   const api = { create };

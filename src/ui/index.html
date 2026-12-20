@@ -20,9 +20,10 @@
       <span>Skill switchboard</span>
     </div>
     <nav class="tabs" aria-label="Views">
-      <button data-view="skills" aria-current="page">Skills</button>
+      <button data-view="overview">Overview</button>
+      <button data-view="skills">Skills</button>
       <button data-view="map">Project map</button>
-      <button data-view="agents">Agents</button>
+      <button data-view="agents">Skill sharing</button>
       <button data-view="mcp">MCP servers</button>
     </nav>
     <div class="tools">
@@ -46,6 +47,7 @@
       <h1 id="headline">Reading your settings</h1>
       <p id="finding" class="muted"></p>
     </div>
+    <label class="scope" id="agentLabel" hidden>Tool <span class="seg" id="agentFilter" role="group" aria-label="Show projects for one tool"></span></label>
     <label class="scope" id="projectLabel">Project <select id="project"></select></label>
     <label class="scope" id="scopeLabel" hidden>Folders <select id="scope"></select></label>
   </div>
@@ -64,7 +66,7 @@
     <div class="legend" id="legend" role="group" aria-label="Show one source"></div>
   </section>
 
-  <div class="filters">
+  <div class="filters" id="filters">
     <input type="search" id="search" placeholder="Search by name or description" aria-label="Search">
     <label id="cloudLabel" hidden><input type="checkbox" id="cloud"> Include claude.ai skills</label>
     <button id="reset" hidden>Reset this project</button>
@@ -75,7 +77,7 @@
   <div class="panel" id="view" aria-live="polite"></div>
 
   <details id="addBox" hidden><summary>A project is missing from the list</summary>
-    <p class="muted">The list holds the folders Claude Code has opened. Add any other by its full path.</p>
+    <p class="muted">The list holds the folders that Claude Code, Codex or Antigravity know about. Add any other by its full path.</p>
     <div class="filters"><input type="text" id="addPath" placeholder="C:/path/to/project" aria-label="Project folder path"><button id="addButton">Add project</button></div>
   </details>
   <p class="muted small" id="footnote"></p>

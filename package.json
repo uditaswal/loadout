@@ -1,6 +1,6 @@
 {
   "name": "@uditaswal/agentloadout",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Choose which skills, plugins and MCP servers each project carries in Claude Code, Codex and Antigravity. See what each costs in context and switch it off per project.",
   "keywords": [
     "claude-code",

@@ -49,6 +49,14 @@ Skills have four levels: `on`, `name-only` (the name stays in the list, the desc
 
 Loadout reads the files for you, shows the cost of each item, and makes those edits safely.
 
+## Why "Loadout"?
+
+In games and in the military, a loadout is the gear you choose to carry into one mission. You don't bring everything you own, because extra weight slows you down and the wrong kit gets in the way.
+
+Coding agents have the same problem. Every skill, plugin and MCP server you install goes along on every session, whether or not the project needs it, and each one uses up context. Loadout lets you choose the kit per project: a small set that travels everywhere, plus the specialist tools only where the work calls for them.
+
+The three scopes follow the same idea. **Global** is the kit you take on every mission, **Project** is gear for one mission, and **Off** stays at base.
+
 ## What it does
 
 ![The Skills screen: token cost per skill, with switches for everywhere and for this project](docs/skills-dark.png)

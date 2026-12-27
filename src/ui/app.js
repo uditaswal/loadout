@@ -8,7 +8,11 @@
   const snapshot = JSON.parse($('snapshot').textContent);
   let call = null;             // (method, args) => Promise, set by connect()
   let live = false;            // false while showing a saved snapshot
-  let state = null;
+  let state = null;            // what the screen shows: the saved settings plus any unsaved switches
+  let saved = null;            // what is in the files
+  let savedNote = '';          // said after a save, until the next switch
+  const draft = new Map();     // unsaved Claude Code switches
+  const serverDraft = new Map(); // unsaved MCP server switches
   let view = read('loadout.view', 'overview');
   if (!['overview', 'skills', 'map', 'agents', 'mcp'].includes(view)) view = 'overview';
   let agentFilter = read('loadout.agent', '');
@@ -18,6 +22,8 @@
   let sourceFilter = '';
   let busy = false;
   const selected = new Set();
+  const picked = new Set();     // skill names ticked under Skill sharing
+  const send = { move: false, from: 'claude', to: 'antigravity' };
   const cache = new Map();     // per-view scans, cleared after any change
   const pending = new Map();   // snapshot mode only
 
@@ -93,29 +99,91 @@
     busy = false;
     render();
   }
+  /* Makes one switch in a copy of the settings the page holds. No file is touched. */
+  function setIn(holder, { item, project, mode }) {
+    const target = project ? holder.projects.find((p) => p.path === project)?.local : holder.user;
+    if (!target) return;
+    const next = window.Core.edit(target, item, mode, !project);
+    target.enabledPlugins = next.enabledPlugins || {};
+    target.skillOverrides = next.skillOverrides || {};
+  }
+  function showDraft() {
+    for (const [key, c] of draft) {
+      if (!saved.items.some((i) => i.id === c.item.id) || (c.project && !saved.projects.some((p) => p.path === c.project))) draft.delete(key);
+    }
+    state = draft.size ? structuredClone(saved) : saved;
+    for (const c of draft.values()) setIn(state, c);
+  }
   async function refresh() {
     cache.clear();
-    state = await call('state', { extra: read('loadout.extra', []) });
+    saved = await call('state', { extra: read('loadout.extra', []) });
+    showDraft();
   }
 
+  const wire = (changes) => changes.map(({ item, project, mode }) => ({ id: item.id, project, mode }));
   function change(changes, label) {
-    if (!changes.length) return;
+    if (!changes.length || busy) return;
+    /* A saved snapshot cannot write anyway: it lists the changes to copy instead. */
+    if (!live) {
+      return guard(async () => { saved = await call('apply', { changes: wire(changes), label }); showDraft(); cache.clear(); });
+    }
+    savedNote = '';
+    for (const c of changes) {
+      const key = (c.project || '') + '|' + c.item.id;
+      const after = structuredClone(saved);
+      setIn(after, c);
+      const field = c.item.kind === 'plugin' ? 'enabledPlugins' : 'skillOverrides';
+      const entry = (holder) => (c.project ? holder.projects.find((p) => p.path === c.project).local : holder.user)[field]?.[c.item.key];
+      /* Switched back to what the file already says: nothing left to save. Where the file has no entry, switching
+         back writes one that only repeats the default, so that counts too. */
+      const project = c.project && after.projects.find((p) => p.path === c.project);
+      const inherited = (project && (modeIn(project.shared, c.item) || modeIn(state.user, c.item))) || 'on';
+      const reverted = draft.has(key) && entry(saved) === undefined && c.mode === inherited;
+      if (reverted || entry(after) === entry(saved)) draft.delete(key); else draft.set(key, c);
+    }
+    showDraft();
+    render();
+  }
+  const unsaved = () => draft.size + serverDraft.size;
+  function save() {
     return guard(async () => {
-      state = await call('apply', { changes: changes.map(({ item, project, mode }) => ({ id: item.id, project, mode })), label });
-      cache.clear();
+      const total = unsaved();
+      try {
+        if (draft.size) {
+          await call('apply', { changes: wire([...draft.values()]), label: count(draft.size, 'saved switch', 'saved switches') });
+          draft.clear();
+        }
+        for (const [key, intent] of serverDraft) {
+          const plan = await call('plan', { intent });
+          await call('run', { id: plan.id });
+          serverDraft.delete(key);
+        }
+        savedNote = `Saved ${count(total, 'change')}.`;
+      } finally {
+        await refresh();
+      }
     });
   }
-  /* Off everywhere, on in this one project, and no other project keeps an "on" of its own. */
+  function discard() {
+    draft.clear();
+    serverDraft.clear();
+    showDraft();
+    render();
+  }
+  /* The change that makes one project follow the Everywhere mode. A project whose shared settings say otherwise
+     needs an entry of its own; any other just loses the one it has. */
+  function follow(item, project, mode) {
+    const shared = modeIn(project.shared, item);
+    if (shared && isLoaded(shared) !== isLoaded(mode)) return [{ item, project: project.path, mode }];
+    return modeIn(project.local, item) ? [{ item, project: project.path, mode: 'inherit' }] : [];
+  }
+  /* Off everywhere, on in this one project. */
   function onlyHere(item, project) {
-    const changes = [{ item, project: null, mode: 'off' }, { item, project: project.path, mode: 'on' }];
-    for (const other of state.projects) {
-      const mode = modeIn(other.local, item);
-      if (other.path !== project.path && mode && mode !== 'off') changes.push({ item, project: other.path, mode: 'inherit' });
-    }
-    return changes;
+    const others = state.projects.filter((p) => p.path !== project.path);
+    return [{ item, project: null, mode: 'off' }, { item, project: project.path, mode: 'on' }, ...others.flatMap((p) => follow(item, p, 'off'))];
   }
   function everywhere(item, mode) {
-    return [{ item, project: null, mode }, ...state.projects.filter((p) => modeIn(p.local, item)).map((p) => ({ item, project: p.path, mode: 'inherit' }))];
+    return [{ item, project: null, mode }, ...state.projects.flatMap((p) => follow(item, p, mode))];
   }
 
   /* ---- file changes: list the steps first, run them after a yes ---- */
@@ -127,23 +195,23 @@
       $('planSteps').replaceChildren(...plan.lines.map((line) => el('li', {}, line)));
       $('planWarnings').replaceChildren(...plan.warnings.map((text) => el('li', {}, text)));
       $('planNote').textContent = plan.note || 'Files that are replaced or moved are kept as backups.';
-      $('planRun').disabled = false;
+      $('planRun').disabled = !plan.lines.length;
       $('planRun').onclick = () => {
         $('planRun').disabled = true;
         guard(async () => {
-          try { await call('run', { id: plan.id }); } finally { $('plan').close(); await refresh(); }
+          try { await call('run', { id: plan.id }); picked.clear(); } finally { $('plan').close(); await refresh(); }
         });
       };
       $('plan').showModal();
     } catch (error) { fail(error); }
   }
-  /* A switch is its own confirmation, and Undo reverses it. */
+  /* A server switch waits for Save like any other. Flipping it back drops it. */
   function flip(intent) {
-    return guard(async () => {
-      const plan = await call('plan', { intent, cloud: $('cloud').checked });
-      await call('run', { id: plan.id });
-      await refresh();
-    });
+    if (busy) return;
+    const key = JSON.stringify(intent);
+    savedNote = '';
+    if (!serverDraft.delete(key)) serverDraft.set(key, intent);
+    render();
   }
 
   function scoped(method, args) {
@@ -261,24 +329,62 @@
   }
 
   /* ---- Project map ---- */
+  /* One menu per row, so keeping something to a single project does not take a click per column. */
+  function rowMenu(item) {
+    if (item.project || item.required) return null;
+    const select = el('select', { class: 'row-menu', 'aria-label': 'Set ' + item.name + ' for all projects' },
+      el('option', { value: '' }, 'Set all…'),
+      el('option', { value: 'on' }, 'On everywhere'),
+      el('option', { value: 'off' }, 'Off everywhere'),
+      el('optgroup', { label: 'Only in' }, visibleProjects().map((p) => el('option', { value: 'only:' + p.path }, p.name))));
+    select.onchange = () => {
+      const value = select.value;
+      const project = value.startsWith('only:') && state.projects.find((p) => p.path === value.slice(5));
+      if (project) change(onlyHere(item, project), `${item.name} only in ${project.name}`);
+      else if (value) change(everywhere(item, value), `${item.name} ${value} everywhere`);
+    };
+    return select;
+  }
+  /* Says where an item loads in words, naming whichever side is shorter: the exceptions or the few that have it. */
+  function loadsIn(item) {
+    if (item.project) return [`Only in ${item.project.split('/').pop()}, its own folder`];
+    const projects = visibleProjects();
+    const byDefault = isLoaded(effective(item, null));
+    const on = projects.filter((p) => isLoaded(effective(item, p)));
+    const off = projects.filter((p) => !on.includes(p));
+    if (!off.length && byDefault) return [el('span', { class: 'muted' }, 'All projects')];
+    if (!on.length && !byDefault) return ['Nowhere'];
+    const named = (list) => [list.slice(0, 3).map((p) => el('span', { class: 'chip' }, p.name)), list.length > 3 ? el('span', { class: 'meta' }, `+${list.length - 3} more`) : null];
+    return byDefault && off.length < on.length ? ['All except', named(off)] : on.length ? ['Only in', named(on)] : ['Only in projects not listed'];
+  }
+  function toggles(item) {
+    const chip = (project, text) => {
+      const mode = effective(item, project);
+      const loaded = isLoaded(mode);
+      return el('button', {
+        class: 'toggle', 'aria-pressed': String(loaded), disabled: !!item.required, title: `Turn ${loaded ? 'off' : 'on'}`,
+        onclick: () => change([{ item, project: project ? project.path : null, mode: loaded ? 'off' : 'on' }], `${item.name} in ${text}`),
+      }, text, modeWord[mode] && mode !== 'off' ? ` (${modeWord[mode]})` : null);
+    };
+    return el('tr', { class: 'detail' }, el('td', { colspan: 3 }, el('div', { class: 'inner' },
+      el('p', {}, item.description || 'No description.'),
+      el('div', { class: 'chips' }, visibleProjects().map((p) => chip(p, p.name))),
+      el('div', { class: 'actions' }, el('span', { class: 'meta' }, 'Projects with no setting of their own, including new ones:'), chip(null, 'By default')))));
+  }
   function mapTable() {
-    const head = [el('th', {}, 'Skill or plugin'), el('th', { class: 'p fit' }, el('span', {}, 'Everywhere')),
-      visibleProjects().map((p) => el('th', { class: 'p fit', title: p.path }, el('span', {}, p.name)))].flat();
-    const body = visibleItems().map((item) => {
-      const cell = (project) => {
-        const mode = effective(item, project);
-        if (mode === 'absent') return el('td', { class: 'c muted' }, '·');
-        const where = project ? project.name : 'every project by default';
-        const title = `${item.name} is ${modeWord[mode] || mode} in ${where}. Click to turn it ${isLoaded(mode) ? 'off' : 'on'}.`;
-        return el('td', { class: 'c' }, el('button', {
-          class: 'dot' + (mode === 'on' ? ' on' : mode === 'off' ? '' : ' part'), title, 'aria-label': title, disabled: !!item.required,
-          onclick: () => change([{ item, project: project ? project.path : null, mode: isLoaded(mode) ? 'off' : 'on' }], `${item.name} in ${where}`),
-        }));
-      };
-      return el('tr', {}, el('td', {}, el('div', { class: 'title' }, swatch(item.source), el('b', {}, item.name))),
-        item.project ? el('td', { class: 'c muted' }, '·') : cell(null), visibleProjects().map(cell));
+    const head = [el('th', {}, 'Skill or plugin'), el('th', {}, 'Loads in'), el('th', { class: 'fit' }, '')];
+    const body = visibleItems().flatMap((item) => {
+      const key = 'map:' + item.id;
+      const row = el('tr', {},
+        el('td', { class: 'fit' }, el('div', { class: 'title' }, swatch(item.source),
+          item.project ? el('b', {}, item.name) : nameButton(key, item.name, item.description))),
+        el('td', {}, el('div', { class: 'loads' }, loadsIn(item))),
+        el('td', { class: 'fit' }, item.project ? null : el('span', { class: 'actions' },
+          el('button', { class: 'small-button choose', 'aria-expanded': String(openRow === key), onclick: toggleOpen(key) }, openRow === key ? 'Close' : 'Choose projects'),
+          rowMenu(item))));
+      return openRow === key && !item.project ? [row, toggles(item)] : [row];
     });
-    if (!body.length) body.push(emptyRow(visibleProjects().length + 2, 'Nothing matches.'));
+    if (!body.length) body.push(emptyRow(3, 'Nothing matches.'));
     return table('map', head, body);
   }
 
@@ -343,6 +449,32 @@
       el('div', { class: 'actions' }, actionButtons(row.actions)), move)));
   }
 
+  /* Add or move many skills between two agents at once. The steps are listed for a yes before anything happens. */
+  function sendBar(data) {
+    const targets = data.present.filter((a) => !data.project || a.inProjects);
+    if (data.present.length < 2 || !targets.length) return null;
+    if (!data.present.some((a) => a.id === send.from)) send.from = data.present[0].id;
+    if (send.to === send.from || !targets.some((a) => a.id === send.to)) send.to = (targets.find((a) => a.id !== send.from) || targets[0]).id;
+
+    const names = data.rows.filter((r) => r.cells[send.from].how && (!picked.size || picked.has(r.name))).map((r) => r.name);
+    const menu = (label, list, value, choose) => {
+      const select = el('select', { 'aria-label': label }, list.map(([v, text]) => el('option', { value: v }, text)));
+      select.value = value;
+      select.onchange = () => { choose(select.value); render(); };
+      return select;
+    };
+    const agents = (list) => list.map((a) => [a.id, a.name]);
+    return el('div', { class: 'send' },
+      menu('Add or move', [['add', 'Add'], ['move', 'Move']], send.move ? 'move' : 'add', (v) => { send.move = v === 'move'; }),
+      el('span', {}, picked.size ? `${names.length} selected` : `all ${count(names.length, 'skill')}`),
+      el('span', {}, 'from'), menu('From agent', agents(data.present), send.from, (v) => { send.from = v; }),
+      el('span', {}, 'to'), menu('To agent', agents(targets), send.to, (v) => { send.to = v; }),
+      el('button', { disabled: !live || !names.length || send.from === send.to, title: live ? null : 'Run the app to change files',
+        onclick: () => propose({ kind: 'skill', action: 'send', project: data.project, from: send.from, to: send.to, move: send.move, names: picked.size ? names : null }) }, 'Review steps'),
+      picked.size ? el('button', { class: 'ghost', onclick: () => { picked.clear(); render(); } }, 'Clear selection') : null,
+      data.project || $('cloud').checked ? null : el('span', { class: 'meta' }, 'Skills inside claude.ai plugins are listed only when you tick Include claude.ai skills.'));
+  }
+
   function agentsView(data) {
     const words = query();
     const rows = data.rows.filter((r) => !words || (r.name + ' ' + r.description).toLowerCase().includes(words));
@@ -353,16 +485,24 @@
     $('shareSame').hidden = !data.identical || !live;
     $('shareSame').textContent = data.identical === 1 ? 'Share the identical one' : `Share the ${data.identical} identical ones`;
     $('shareSame').onclick = () => propose({ kind: 'skill', action: 'share-identical', project: data.project });
-    const head = [el('th', {}, 'Skill'), el('th', { class: 'fit' }, 'Shared folder'), data.present.map((a) => el('th', { class: 'fit' }, a.name))].flat();
+    for (const name of picked) if (!data.rows.some((r) => r.name === name)) picked.delete(name);
+    const tick = (label, checked, onchange) => el('input', { type: 'checkbox', 'aria-label': label, checked, onchange });
+    const all = tick('Select all shown', rows.length > 0 && rows.every((r) => picked.has(r.name)), (e) => {
+      for (const r of rows) e.target.checked ? picked.add(r.name) : picked.delete(r.name);
+      render();
+    });
+    const head = [el('th', {}, el('div', { class: 'title' }, all, 'Skill')), el('th', { class: 'fit' }, 'Shared folder'), data.present.map((a) => el('th', { class: 'fit' }, a.name))].flat();
     const body = rows.flatMap((row) => {
       const tr = el('tr', {},
-        el('td', {}, el('div', { class: 'title' }, nameButton(row.name, row.name)), el('div', { class: 'desc', title: row.description }, row.description)),
+        el('td', {}, el('div', { class: 'title' }, tick('Select ' + row.name, picked.has(row.name), (e) => {
+          e.target.checked ? picked.add(row.name) : picked.delete(row.name); render();
+        }), nameButton(row.name, row.name)), el('div', { class: 'desc', title: row.description }, row.description)),
         el('td', { class: 'fit' }, row.shared ? pill('copy', 'master') : pill('none', '—')),
         data.present.map((a) => el('td', { class: 'fit' }, agentCell(row.cells[a.id]))));
       return openRow === row.name ? [tr, skillDetail(data, row, columns)] : [tr];
     });
     if (!body.length) body.push(emptyRow(columns, data.rows.length ? 'Nothing matches the search.' : data.project ? 'Open a skill under Global folders and choose Move there.' : 'Nothing to show.'));
-    return table('grid', head, body);
+    return el('div', {}, sendBar(data), table('grid', head, body));
   }
 
   /* ---- MCP view ---- */
@@ -382,7 +522,8 @@
     const toggle = row.actions.find((a) => a.tool === tool.id && a.intent.action === 'toggle');
     const note = cell.inherited ? el('span', { class: 'state' }, 'global') : null;
     if (!toggle) return el('span', {}, cell.off ? pill('off', 'off') : pill('linked', 'on'), note);
-    return el('span', {}, switchFor(toggle.label, cell.off ? 'off' : 'on', () => flip(toggle.intent), !live), note);
+    const off = serverDraft.has(JSON.stringify(toggle.intent)) ? !cell.off : cell.off;
+    return el('span', {}, switchFor(toggle.label, off ? 'off' : 'on', () => flip(toggle.intent), !live), note);
   }
 
   function serverDetail(data, row, columns) {
@@ -444,16 +585,15 @@
     agentChips();
     const visible = visibleProjects();
     const list = visible.map((p) => [p.path, projectLabel(p)]);
-    const sample = visible.find((p) => /youtube|video/i.test(p.name)) || visible[0];
     const remembered = wantProject || $('project').value || read('loadout.project', '');
-    options($('project'), list, list.some(([v]) => v === remembered) ? remembered : sample ? sample.path : '');
+    options($('project'), list, list.some(([v]) => v === remembered) ? remembered : list[0] ? list[0][0] : '');
     options($('scope'), [['', 'Global'], ...list], wantScope !== null ? wantScope : $('scope').value);
     wantProject = null;
     wantScope = null;
     $('view').classList.toggle('plain', view === 'overview');
     $('filters').hidden = view === 'overview';
 
-    $('projectLabel').hidden = view !== 'skills' || !list.length;
+    $('projectLabel').hidden = !claudeView || !list.length;
     $('scopeLabel').hidden = claudeView || view === 'overview';
     $('budget').hidden = !claudeView;
     $('cloudLabel').hidden = view !== 'agents' || !!scopePath();
@@ -463,6 +603,10 @@
     $('refresh').hidden = !live;
     $('undo').hidden = !live || !state.undo;
     $('undo').title = state.undo ? 'Undo: ' + state.undo : '';
+    $('savebar').hidden = !live || (!unsaved() && !savedNote);
+    $('saveText').textContent = unsaved() ? count(unsaved(), 'unsaved change') : savedNote;
+    $('save').hidden = $('discardDraft').hidden = !unsaved();
+    $('saveUndo').hidden = !!unsaved() || !state.undo;
     $('tray').hidden = !selected.size || view !== 'skills';
     $('selected').textContent = selected.size + ' selected';
     $('pendingBox').hidden = !pending.size;
@@ -724,14 +868,19 @@
     };
   }
   $('project').onchange = () => { write('loadout.project', $('project').value); openRow = null; render(); };
-  $('scope').onchange = () => { openRow = null; $('error').hidden = true; render(); };
+  $('scope').onchange = () => { picked.clear(); openRow = null; $('error').hidden = true; render(); };
   $('search').oninput = render;
   $('cloud').onchange = render;
   $('errorClose').onclick = () => { $('error').hidden = true; };
   $('planCancel').onclick = () => $('plan').close();
   $('plan').onclick = (e) => { if (e.target === $('plan')) $('plan').close(); };
   $('refresh').onclick = () => guard(refresh);
-  $('undo').onclick = () => guard(async () => { await call('undo'); await refresh(); });
+  const undo = () => guard(async () => { await call('undo'); savedNote = ''; await refresh(); });
+  $('undo').onclick = undo;
+  $('saveUndo').onclick = undo;
+  $('save').onclick = save;
+  $('discardDraft').onclick = discard;
+  window.addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault(); });
   $('addButton').onclick = () => guard(async () => {
     const { extra } = await call('addProject', { path: $('addPath').value });
     write('loadout.extra', extra);

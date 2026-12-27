@@ -84,7 +84,7 @@
       const repeated = scope.rows.filter((r) => A.separateCopies(r) > 1);
       return {
         project: scope.project,
-        present: scope.present.map((id) => ({ id, name: A.AGENTS.find((a) => a.id === id).name })),
+        present: scope.present.map((id) => { const a = A.AGENTS.find((x) => x.id === id); return { id, name: a.name, inProjects: !!a.project.length }; }),
         repeated: repeated.length,
         identical: repeated.filter((r) => !A.copiesDiffer(r)).length,
         rows: scope.rows.map((row) => ({

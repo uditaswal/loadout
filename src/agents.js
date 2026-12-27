@@ -232,6 +232,75 @@
     return steps;
   }
 
+  /* The copy of a skill that one agent works from, or null when it does not have the skill. */
+  function sourceOf(scope, row, agentId) {
+    if (!status(scope, row, agentId).how) return null;
+    const agent = AGENTS.find((a) => a.id === agentId);
+    if (row.copies[agentId]) return row.copies[agentId][0];
+    if (agent.shared && row.copies.shared) return row.copies.shared[0];
+    if (agentId === 'claude' && row.cloud) return { path: row.cloud.path, realPath: row.cloud.path, real: norm(row.cloud.path), cloud: true };
+    const via = (agent.also[scope.project ? 'project' : 'global'] || []).find((id) => row.copies[id]);
+    return via ? row.copies[via][0] : null;
+  }
+
+  const folderOf = (copy) => (copy.link ? copy.realPath : copy.path);
+
+  /* Gives one agent many skills from another. names: the chosen rows, or null for everything the source has.
+     A move also takes away the source's own files, after the target has files that do not depend on them. */
+  function planSend(scope, { from, to, names, move }) {
+    const [source, target] = [from, to].map((id) => AGENTS.find((a) => a.id === id && scope.present.includes(id)));
+    if (!source || !target) throw new Error('That agent is not installed here.');
+    if (source === target) throw new Error('Choose two different agents.');
+    if (scope.project && !target.project.length) throw new Error(target.name + ' has no skills folder of its own inside a project.');
+
+    const steps = [];
+    const left = { has: [], differs: [], stays: [] };
+    let sent = 0;
+    for (const row of scope.rows) {
+      if (names && !names.includes(row.name)) continue;
+      const copy = sourceOf(scope, row, from);
+      if (!copy) continue;
+      const at = join(scopeDir(scope.project, to), row.name);
+      const has = !!status(scope, row, to).how;
+      const give = () => (copy.cloud ? { type: 'copy', from: copy.path, to: at } : { type: 'link', target: folderOf(copy), path: at });
+      const own = move ? row.copies[from] || [] : [];
+
+      if (!own.length) {
+        /* Nothing of the source's own to take away: add it, or say why there was nothing to do. */
+        if (move) left.stays.push(row.name);
+        if (has) { if (!move) left.has.push(row.name); continue; }
+        steps.push(give());
+        sent++;
+        continue;
+      }
+
+      const real = own.filter((c) => !c.link);
+      const depends = (c) => real.some((r) => r.real === c.real);
+      const reads = [...(row.copies[to] || []), ...(target.shared ? row.copies.shared || [] : [])];
+      const kept = reads.find((c) => !depends(c));
+      if (kept && kept.real !== copy.real && (kept.differs || copy.differs)) { left.differs.push(row.name); continue; }
+
+      /* Links that point into the files being taken away would break, so they are pointed at the new home. */
+      const dependants = allCopies(row).filter((c) => c.loc !== from && c.link && depends(c));
+      const home = kept ? folderOf(kept) : at;
+      for (const c of dependants) steps.push({ type: 'stash', path: c.path, label: c.loc });
+      if (!kept) steps.push({ type: 'copy', from: folderOf(copy), to: at });
+      for (const c of dependants) if (c.path !== at) steps.push({ type: 'link', target: home, path: c.path });
+      for (const c of [...own.filter((o) => o.link), ...real]) steps.push({ type: 'stash', path: c.path, label: from });
+      sent++;
+    }
+
+    const warnings = [];
+    if (left.has.length) warnings.push(`Already in ${target.name}, so left alone: ${left.has.join(', ')}`);
+    if (left.differs.length) warnings.push(`${target.name} has a different version, so nothing changes for: ${left.differs.join(', ')}`);
+    if (left.stays.length) warnings.push(`${source.name} keeps these, because it reads them from the shared folder, claude.ai or another agent: ${left.stays.join(', ')}`);
+    return {
+      title: `${move ? 'Move' : 'Add'} ${sent} ${sent === 1 ? 'skill' : 'skills'} from ${source.name} to ${target.name}`,
+      note: move ? 'Folders that are taken away are kept in the backup folder. Undo does not reverse this.' : 'Where possible a link is made, so both agents use the same files. Undo does not reverse this.',
+      warnings, steps,
+    };
+  }
+
   const planToggle = (scope, row, agentId, on) => [{ type: 'toggle', agent: agentId, name: row.name, on, project: scope.project }];
 
   function describe(step) {
@@ -366,6 +435,7 @@
       const rows = scope.rows.filter((r) => separateCopies(r) > 1 && !copiesDiffer(r));
       return { title: 'Keep one copy of each identical skill', note: null, steps: rows.flatMap((r) => planShare(scope, r)) };
     }
+    if (action === 'send') return planSend(scope, intent);
     const row = scope.rows.find((r) => r.name === intent.name);
     if (!row) throw new Error('That skill is no longer there. Reload and try again.');
     if (agent && agent !== 'shared' && !scope.present.includes(agent)) throw new Error('That agent is not installed here.');

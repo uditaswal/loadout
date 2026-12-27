@@ -65,12 +65,12 @@ The three scopes follow the same idea. **Global** is the kit you take on every m
 
 - **Overview.** Which AI tools are installed, and for each one its skills, plugins, MCP servers and projects. A "Worth a look" list points at what to fix first.
 - **Projects from every tool.** Projects are collected from Claude Code, Codex and Antigravity, and each one is tagged with the tools that know it. A tool filter limits every screen to one tool's projects.
-- **Project map.** A grid of what loads where.
+- **Project map.** Which projects load each skill or plugin, in words, with a toggle per project and an **Only in** menu to keep one to a single project.
 
 **Control it**
 
 - **Skills and plugins (Claude Code).** Per-item cost, global and per-project switches, "Only here", bulk actions, and a reset for one project.
-- **Skill sharing.** Shows which tools can see each skill and flags copies whose contents differ. Shares one master copy through `~/.agents/skills`, and moves a global skill into one project.
+- **Skill sharing.** Shows which tools can see each skill and flags copies whose contents differ. Shares one master copy through `~/.agents/skills`, adds or moves all or selected skills from one tool to another, and moves a global skill into one project.
 - **MCP servers.** One table across the three tools, global or per project. Copy a server between tools (JSON and TOML are converted for you), turn it off, or remove it.
 - **Undo** for switches and MCP changes, and a preview of the file steps before anything is moved or rewritten.
 - **Terminal commands.** `loadout list`, `loadout only three-js` and the rest do the same from a shell, without opening the app. See [From the terminal](#from-the-terminal).
@@ -255,17 +255,19 @@ Token figures are estimates at roughly 4 characters per token, taken from each s
 - The server listens on `127.0.0.1` only. Each run has a new random token, and requests with a foreign `Host` or `Origin` are refused.
 - It makes no network requests and collects no data.
 - Values of environment variables and headers are never sent to the page. Secrets in URLs and command arguments are masked.
-- Changes that move or rewrite folders and servers list their file steps before anything runs. Switches apply at once.
+- Changes that move or rewrite folders and servers list their file steps before anything runs.
+- Switches wait until you press **Save**, and **Discard** drops them. Terminal commands write at once.
 - A settings file is copied to `<name>.loadout-backup` before its first change. A file that cannot be parsed is left untouched.
 - Before a settings file is replaced, it is read again. If another program (Claude Code writes `~/.claude.json` often) changed it in the meantime, nothing is written and you are asked to try again. A switch that spans several files is rolled back if a later file cannot be written, and the rollback leaves alone any file that something else has changed since, and says so.
-- **Undo** reverses switches and MCP changes made since the app started. Each switch records the exact entry before and after, so Undo puts back precisely what was there (including no entry at all), and only while the setting still holds what Loadout wrote; if something else changed it, Undo leaves it alone. If an Undo fails because of the disk, it stays in the list to try again. Skill folders that were moved or removed are not undone for you; they are in `~/.loadout/removed/`.
+- **Undo** reverses saved switches and MCP changes made since the app started. Each switch records the exact entry before and after, so Undo puts back precisely what was there (including no entry at all), and only while the setting still holds what Loadout wrote; if something else changed it, Undo leaves it alone. If an Undo fails because of the disk, it stays in the list to try again. Skill folders that were moved or removed are not undone for you; they are in `~/.loadout/removed/`.
 - Skill copies are all finished beside their destinations before any folder is moved, so a copy that fails changes nothing, and replacing a shared skill never leaves it missing. If a later step fails, folders that were moved are put back. An unfinished copy is kept in `~/.loadout/removed/`. Git history inside a skill folder is copied with it.
 - Secrets are masked by pattern: environment values and header values always, header arguments always, and tokens, long keys and URL path pieces that mix letters and digits (or are long numbers) by how they look. The warning before a server is copied into a project uses the same test, so what is hidden on screen is also what triggers the warning. A secret in an unusual form can slip through, so treat the page as showing your config, not a scrubbed copy.
 - Copying an MCP server copies its keys into the destination file. The app warns you when that file is inside a project, where it could be committed.
 
 ## Limitations
 
-- Used by hand on Windows 11 only. The test suite also passes in CI on Windows, macOS and Linux with Node 20, 22 and 24, but nobody has tried the app on a Mac or Linux machine yet.
+- Used day to day on Windows 11. On Linux (Debian 13, Node 24) the tests, the terminal commands and the app have been tried on sample data, with the page opened from another computer over SSH; a Linux desktop browser and real tool settings there have not been tried. The test suite also runs in CI on Windows, macOS and Linux with Node 20, 22 and 24.
+- Not tried by hand on macOS (I don't own a Mac). If you test it there, please leave a comment in an [issue](https://github.com/uditaswal/loadout/issues).
 - MCP files written for Codex and Claude Code were read back with their command line tools. Antigravity support follows its documented file format and has not been checked against the app.
 - The check before writing narrows the window for a clash with another program but is not a lock: a write in the last instant can still be overwritten, and two Loadout windows are not coordinated. Close Claude Code's sessions if you are editing a file it is busy with.
 - Undo for MCP servers and skill folders does not check for outside changes first.

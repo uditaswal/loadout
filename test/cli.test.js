@@ -18,12 +18,11 @@ const localSettings = (box, name) => {
 };
 const row = (text, name) => text.split('\n').find((l) => l.startsWith(name + ' '));
 
-test('only the commands are routed to the terminal; flags alone open the app', () => {
-  assert.ok(cli.isCommand(['list']));
-  assert.ok(cli.isCommand(['only', 'three-js']));
-  assert.ok(!cli.isCommand([]));
-  assert.ok(!cli.isCommand(['--demo']));
-  assert.ok(!cli.isCommand(['ui']));
+test('only the commands are routed to the terminal; flags alone open the app', async () => {
+  const box = sandbox('cli-routing');
+  const route = (args) => cli.route(args, { controller: box.controller, cwd: box.home });
+  for (const args of [['list'], ['only', 'three-js']]) assert.deepStrictEqual((await route(args)).run, args);
+  for (const args of [[], ['--demo'], ['ui']]) assert.ok((await route(args)).serve, args.join(' '));
 });
 
 test('list shows the cost of each item for one project, biggest first, with its own folder skills', async () => {

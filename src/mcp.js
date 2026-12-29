@@ -13,7 +13,6 @@
   const CLAUDE_USER = '~/.claude.json';
 
   const join = (...parts) => parts.join('/').replace(/\\/g, '/').replace(/([^:])\/{2,}/g, '$1/');
-  const norm = (p) => S.fold(p);
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object || {}, key);
   const put = (object, key, value) => Object.defineProperty(object, key, { value, enumerable: true, writable: true, configurable: true });
 
@@ -132,7 +131,7 @@
       /* The value of any header passed on the command line is hidden, whatever the header is called. */
       if (header) return /^[^:=]+[:=]/.test(arg) ? arg.replace(/^([^:=]+[:=]\s*)[\s\S]*$/, `$1${MASK}`) : MASK;
       const flagged = arg.match(/^(--?headers?=)([\s\S]+)$/i);
-      if (flagged) return flagged[1] + flagged[2].replace(/^([^:=]+[:=]\s*)[\s\S]*$/, `$1${MASK}`);
+      if (flagged) return flagged[1] + (/^[^:=]+[:=]/.test(flagged[2]) ? flagged[2].replace(/^([^:=]+[:=]\s*)[\s\S]*$/, `$1${MASK}`) : MASK);
       const pair = arg.match(/^([\w.-]*)([=:]\s*)(.+)$/);
       if (pair && SECRET_WORD.test(pair[1]) && !arg.includes('://')) return pair[1] + pair[2] + MASK;
       if (/^bearer\s+/i.test(arg)) return 'Bearer ' + MASK;
@@ -382,14 +381,14 @@
   async function runStep(fs, step) {
     if (step.tool === 'codex') {
       const text = await textOf(fs, step.file);
-      const previous = step.type === 'mcp-add' && step.replace ? codexEdit(text, { ...step, type: 'mcp-remove' }).removed : '';
       const result = codexEdit(text, step);
       /* The reverse of a switch is what the server was before, not the opposite of what was asked. */
       const server = (T.parse(text).data.mcp_servers || {})[step.name];
       await save(fs, step.file, result.text, text);
       if (step.type === 'mcp-toggle') return { ...step, on: !server || server.enabled !== false };
       if (step.type === 'mcp-remove') return { ...step, type: 'mcp-add', raw: result.removed, replace: false };
-      return previous ? { ...step, raw: previous } : { ...step, type: 'mcp-remove' };
+      /* removed is empty when there was nothing to replace, even if one was expected. */
+      return result.removed ? { ...step, raw: result.removed } : { ...step, type: 'mcp-remove' };
     }
     const before = await textOf(fs, step.file);
     const json = parseText(before, step.file);

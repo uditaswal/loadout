@@ -26,7 +26,8 @@ async function main() {
     if (item.description.length > 220) item.description = item.description.slice(0, 217) + '...';
     item.skills = item.skills.map((s) => ({ name: s.name, tokens: s.tokens }));
   }
-  const home = env.home.replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /* In the JSON text a Windows backslash is written twice. */
+  const home = env.home.replace(/\\/g, '/').split('/').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(?:/|\\\\\\\\)');
   const clean = JSON.parse(JSON.stringify(snapshot).replace(new RegExp(home, 'gi'), '~'));
 
   const page = assemble({ standalone: true, snapshot: clean }).replace('<!--__HEAD__-->', HEAD);

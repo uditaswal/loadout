@@ -99,7 +99,9 @@ function build(home) {
     'enabled = false',
     '',
   ].join('\n'));
-  write('.gemini/projects.json', { projects: Object.fromEntries([projects[1], projects[3]].map((p) => [p.toLowerCase().replace(/\//g, '\\'), {}])) });
+  /* Gemini CLI lowercases these paths on Windows only. Elsewhere case tells folders apart. */
+  const recorded = (p) => (process.platform === 'win32' ? p.toLowerCase().replace(/\//g, '\\') : p);
+  write('.gemini/projects.json', { projects: Object.fromEntries([projects[1], projects[3]].map((p) => [recorded(p), {}])) });
   write('.gemini/config/config.json', { plugins: { swarm: { enabled: false } } });
   write('.gemini/config/mcp_config.json', {
     mcpServers: { 'library-docs': { command: 'npx', args: ['-y', '@upstash/context7-mcp@1.0.0'] } },

@@ -16,14 +16,13 @@
     copilot: ['.github/skills', '.github/copilot-instructions.md'],
   };
 
-  const clean = (path) => String(path).replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '');
   const same = (a, b) => S.samePath(a, b);
 
   async function text(fs, file) {
     try { return await fs.readFile(file, 'utf8'); } catch { return ''; }
   }
   async function json(fs, file) {
-    try { return JSON.parse(await text(fs, file)) || {}; } catch { return {}; }
+    try { return JSON.parse((await text(fs, file)).replace(/^\uFEFF/, '')) || {}; } catch { return {}; }
   }
 
   /* The project folders each tool has recorded, as written in its own files. Nothing is checked on disk here. */

@@ -28,7 +28,9 @@
       const quote = src[i];
       if (src.startsWith(quote.repeat(3), i)) {
         let end = src.indexOf(quote.repeat(3), i + 3);
-        while (end > 0 && quote === '"' && src[end - 1] === '\\' && src[end - 2] !== '\\') end = src.indexOf(quote.repeat(3), end + 1);
+        /* An odd run of backslashes escapes the quote; an even run is only backslashes. */
+        const escaped = (at) => { let n = 0; while (src[at - 1 - n] === '\\') n++; return n % 2 === 1; };
+        while (end > 0 && quote === '"' && escaped(end)) end = src.indexOf(quote.repeat(3), end + 1);
         if (end < 0) fail('unterminated string');
         while (src[end + 3] === quote) end++;
         const raw = src.slice(i + 3, end).replace(/^\r?\n/, '');

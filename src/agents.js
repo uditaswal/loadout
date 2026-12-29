@@ -1,6 +1,7 @@
 /* Skills across coding agents: where each one reads from, what is copied or linked, and the steps to change that. */
 (function (root) {
   const S = typeof require !== 'undefined' ? require('./core.js') : root.Core;
+  const T = typeof require !== 'undefined' ? require('./toml.js') : root.Toml;
 
   /* own: folders only this agent owns (first one receives new links). shared: reads .agents/skills.
      also: other agents' folders it reads too. */
@@ -19,7 +20,6 @@
   const BACKUP_ROOT = '~/.loadout/removed';
 
   const norm = (p) => S.fold(p);
-  const inside = (child, parent) => norm(child) === norm(parent) || norm(child).startsWith(norm(parent) + '/');
   const join = (...parts) => parts.join('/').replace(/\\/g, '/').replace(/([^:])\/{2,}/g, '$1/');
 
   function dirsFor(agent, project) {
@@ -46,13 +46,18 @@
   }
 
   /* A comparable picture of a folder's contents. Line endings in text files are ignored. */
-  async function fingerprint(fs, dir, prefix = '') {
+  async function fingerprint(fs, dir, prefix = '', above = new Set()) {
+    /* A link back to a folder we are inside would never end. */
+    const here = await fs.realpath(dir);
+    if (above.has(here)) return prefix + '\u0000loop';
+    const inner = new Set(above).add(here);
     const parts = [];
     const entries = (await list(fs, dir)).filter((e) => e.name !== '.git').sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      const isDir = entry.isDirectory || (entry.isSymbolicLink && (await fs.stat(path)).isDirectory);
-      if (isDir) parts.push(await fingerprint(fs, path, prefix + entry.name + '/'));
+      const target = entry.isSymbolicLink ? await followed(fs, path) : entry;
+      if (!target) parts.push(prefix + entry.name + '\u0000broken link');
+      else if (target.isDirectory) parts.push(await fingerprint(fs, path, prefix + entry.name + '/', inner));
       else {
         const isText = !/\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|woff2?|ttf|otf|mp3|mp4|wav|webm|bin|exe|dll|wasm)$/i.test(entry.name);
         const data = await fs.readFile(path, isText ? 'utf8' : 'base64');
@@ -62,15 +67,21 @@
     return parts.join('\u0001');
   }
 
+  const withoutBom = (text) => String(text).replace(/^\uFEFF/, '');
+
+  /* What one [[skills.config]] block says, however its strings are quoted; null when it cannot be read. */
+  function skillBlock(block) {
+    if (block.header !== '[[skills.config]]') return null;
+    try { return T.parse(block.lines.slice(1).map((l) => l.replace(/\r$/, '')).join('\n')).data; } catch { return null; }
+  }
+
   async function codexOff(fs) {
     let toml = '';
-    try { toml = await fs.readFile(CODEX_CONFIG, 'utf8'); } catch { return []; }
+    try { toml = withoutBom(await fs.readFile(CODEX_CONFIG, 'utf8')); } catch { return []; }
     const off = new Map();
     for (const block of tomlBlocks(toml)) {
-      if (block.header !== '[[skills.config]]') continue;
-      const name = block.lines.join('\n').match(/^\s*name\s*=\s*["']([^"']+)["']/m);
-      const enabled = block.lines.join('\n').match(/^\s*enabled\s*=\s*(true|false)/m);
-      if (name && enabled) off.set(name[1], enabled[1] === 'false');
+      const data = skillBlock(block);
+      if (data && typeof data.name === 'string' && typeof data.enabled === 'boolean') off.set(data.name, !data.enabled);
     }
     return [...off].filter(([, isOff]) => isOff).map(([name]) => name);
   }
@@ -92,19 +103,17 @@
     }
     const eol = toml.includes('\r\n') ? '\r\n' : '\n';
     const kept = tomlBlocks(toml).filter((block) => {
-      if (block.header !== '[[skills.config]]') return true;
-      const body = block.lines.slice(1).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-      const mine = body.length === 2 && body.some((l) => l.replace(/\s/g, '') === `name="${name}"`) && body.some((l) => /^enabled\s*=\s*(true|false)$/.test(l));
-      return !mine;
+      const data = skillBlock(block);
+      return !(data && Object.keys(data).length === 2 && data.name === name && typeof data.enabled === 'boolean');
     });
     let next = kept.flatMap((b) => b.lines).join('\n');
-    if (!on) next = next.replace(/\s*$/, '') + `${eol}${eol}[[skills.config]]${eol}name = "${name}"${eol}enabled = false${eol}`;
+    if (!on) next = next.replace(/\s*$/, '') + `${eol}${eol}[[skills.config]]${eol}name = ${T.literal(name)}${eol}enabled = false${eol}`;
     return next;
   }
 
   const agyFile = (project) => (project ? join(project, '.agents/skills.json') : '~/.gemini/config/skills.json');
   async function agyOff(fs, project) {
-    try { return JSON.parse(await fs.readFile(agyFile(project), 'utf8')).exclude || []; } catch { return []; }
+    try { return JSON.parse(withoutBom(await fs.readFile(agyFile(project), 'utf8'))).exclude || []; } catch { return []; }
   }
 
   /* state comes from core.scan. project is a path or null for the global folders. */
@@ -311,12 +320,21 @@
     return `Turn ${step.name} ${step.on ? 'on' : 'off'} in ${file}`;
   }
 
-  async function copyTree(fs, from, to) {
+  /* What a link leads to, or null when it leads nowhere. */
+  async function followed(fs, path) {
+    try { return await fs.stat(path); } catch { return null; }
+  }
+
+  async function copyTree(fs, from, to, above = new Set()) {
+    const here = await fs.realpath(from);
+    if (above.has(here)) throw new Error(from + ' is a link that loops back on itself, so the skill was not copied.');
+    const inner = new Set(above).add(here);
     await fs.mkdir(to, { recursive: true });
     for (const entry of await fs.readdir(from)) {
       const src = join(from, entry.name);
-      const isDir = entry.isDirectory || (entry.isSymbolicLink && (await fs.stat(src)).isDirectory);
-      if (isDir) await copyTree(fs, src, join(to, entry.name));
+      const target = entry.isSymbolicLink ? await followed(fs, src) : entry;
+      if (!target) continue; // a link that leads nowhere has nothing to copy
+      if (target.isDirectory) await copyTree(fs, src, join(to, entry.name), inner);
       else await fs.copyFile(src, join(to, entry.name));
     }
   }
@@ -351,7 +369,7 @@
     }
     const file = step.agent === 'codex' ? CODEX_CONFIG : agyFile(step.project);
     const existed = await fs.exists(file);
-    const before = existed ? await fs.readFile(file, 'utf8') : '';
+    const before = existed ? withoutBom(await fs.readFile(file, 'utf8')) : '';
     let after;
     if (step.agent === 'codex') after = codexEdit(before, step.name, step.on);
     else {
@@ -457,6 +475,11 @@
         title: `Remove ${row.name} from ${nameOf(agent)}`, steps: planRemove(scope, row, agent),
         note: agent === 'shared' ? 'Every agent that reads the shared folder loses this skill. It is kept in the backup folder.' : null,
       };
+    }
+    const info = AGENTS.find((a) => a.id === agent);
+    if (action === 'add' && (!info || (scope.project && !info.project.length))) throw new Error('That agent has no skills folder of its own here.');
+    if (action === 'toggle' && !(agent === 'claude' || agent === 'antigravity' || (agent === 'codex' && !scope.project))) {
+      throw new Error('That agent cannot switch a skill here.');
     }
     if (action === 'add') return { title: `Add ${row.name} to ${nameOf(agent)}`, note: null, steps: planAdd(scope, row, agent) };
     if (action === 'toggle') {

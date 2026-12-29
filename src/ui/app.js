@@ -14,7 +14,7 @@
   const draft = new Map();     // unsaved Claude Code switches
   const serverDraft = new Map(); // unsaved MCP server switches
   let view = read('loadout.view', 'overview');
-  if (!['overview', 'skills', 'map', 'agents', 'mcp'].includes(view)) view = 'overview';
+  if (!['overview', 'skills', 'map', 'agents', 'mcp', 'guide'].includes(view)) view = 'overview';
   let agentFilter = read('loadout.agent', '');
   let wantProject = null;      // set when a link jumps to one project, used by the next draw
   let wantScope = null;
@@ -41,11 +41,7 @@
   const swatch = (source) => el('span', { class: 'swatch', style: `background:var(--${source})`, title: SOURCES[source], role: 'img', 'aria-label': SOURCES[source] });
 
   /* ---- Claude Code settings, as the page sees them ---- */
-  const modeIn = (settings, item) => {
-    const value = settings[item.kind === 'plugin' ? 'enabledPlugins' : 'skillOverrides'][item.key];
-    if (value === undefined) return null;
-    return item.kind === 'plugin' ? (value === false ? 'off' : 'on') : value;
-  };
+  const modeIn = (settings, item) => window.Core.modeIn(settings, item);
   const effective = (item, project) => {
     if (item.project && (!project || project.path !== item.project)) return 'absent';
     return (project && (modeIn(project.local, item) || modeIn(project.shared, item))) || modeIn(state.user, item) || 'on';
@@ -56,7 +52,9 @@
     return mode === 'name-only' ? item.skills.reduce((n, s) => n + Math.ceil(s.name.length / 4), 0) : 0;
   };
   const current = () => state.projects.find((p) => p.path === $('project').value) || null;
-  const scopePath = () => $('scope').value || null;
+  /* Set when the app was opened for one folder. The server refuses everything else; the page just does not offer it. */
+  const locked = () => (state && state.lock) || null;
+  const scopePath = () => (locked() ? locked().path : $('scope').value || null);
 
   /* ---- tools and their projects ---- */
   const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', cursor: 'Cursor', windsurf: 'Windsurf', copilot: 'Copilot' };
@@ -99,20 +97,12 @@
     busy = false;
     render();
   }
-  /* Makes one switch in a copy of the settings the page holds. No file is touched. */
-  function setIn(holder, { item, project, mode }) {
-    const target = project ? holder.projects.find((p) => p.path === project)?.local : holder.user;
-    if (!target) return;
-    const next = window.Core.edit(target, item, mode, !project);
-    target.enabledPlugins = next.enabledPlugins || {};
-    target.skillOverrides = next.skillOverrides || {};
-  }
   function showDraft() {
     for (const [key, c] of draft) {
       if (!saved.items.some((i) => i.id === c.item.id) || (c.project && !saved.projects.some((p) => p.path === c.project))) draft.delete(key);
     }
     state = draft.size ? structuredClone(saved) : saved;
-    for (const c of draft.values()) setIn(state, c);
+    for (const c of draft.values()) window.Core.switchIn(state, c);
   }
   async function refresh() {
     cache.clear();
@@ -128,19 +118,7 @@
       return guard(async () => { saved = await call('apply', { changes: wire(changes), label }); showDraft(); cache.clear(); });
     }
     savedNote = '';
-    for (const c of changes) {
-      const key = (c.project || '') + '|' + c.item.id;
-      const after = structuredClone(saved);
-      setIn(after, c);
-      const field = c.item.kind === 'plugin' ? 'enabledPlugins' : 'skillOverrides';
-      const entry = (holder) => (c.project ? holder.projects.find((p) => p.path === c.project).local : holder.user)[field]?.[c.item.key];
-      /* Switched back to what the file already says: nothing left to save. Where the file has no entry, switching
-         back writes one that only repeats the default, so that counts too. */
-      const project = c.project && after.projects.find((p) => p.path === c.project);
-      const inherited = (project && (modeIn(project.shared, c.item) || modeIn(state.user, c.item))) || 'on';
-      const reverted = draft.has(key) && entry(saved) === undefined && c.mode === inherited;
-      if (reverted || entry(after) === entry(saved)) draft.delete(key); else draft.set(key, c);
-    }
+    window.Core.draftSwitches(saved, draft, changes);
     showDraft();
     render();
   }
@@ -270,15 +248,15 @@
   function itemDetail(item, project) {
     const global = modeIn(state.user, item) || 'on';
     const local = project ? modeIn(project.local, item) || 'inherit' : 'inherit';
-    return el('tr', { class: 'detail' }, el('td', { colspan: 6 }, el('div', { class: 'inner' },
+    return el('tr', { class: 'detail' }, el('td', { colspan: locked() ? 5 : 6 }, el('div', { class: 'inner' },
       el('p', {}, item.description || 'No description.'),
       el('p', { class: 'meta' }, SOURCES[item.source] + (item.mcp ? '. Also adds an MCP server, which goes when the plugin is off.' : '.')),
       item.skills.length > 1 ? el('div', { class: 'chips' }, item.skills.map((s) => el('span', { class: 'chip', title: 'Estimated tokens' }, `${s.name} ${s.tokens}`))) : null,
-      item.kind === 'skill' && !item.project ? el('div', { class: 'actions' }, el('span', {}, 'Everywhere'),
+      item.kind === 'skill' && !item.project && !locked() ? el('div', { class: 'actions' }, el('span', {}, 'Everywhere'),
         segment(item.name + ' everywhere', choices(item), global, (mode) => change([{ item, project: null, mode }], `${item.name} everywhere`))) : null,
       project && !item.required ? el('div', { class: 'actions' }, el('span', {}, 'In ' + project.name),
         segment(item.name + ' in ' + project.name, [AUTO, ...choices(item)], local, (mode) => change([{ item, project: project.path, mode }], `${item.name} in ${project.name}`))) : null,
-      project && !item.project && !item.required ? el('div', { class: 'actions' },
+      project && !item.project && !item.required && !locked() ? el('div', { class: 'actions' },
         el('button', { onclick: () => change(onlyHere(item, project), `${item.name} only in ${project.name}`) }, `Keep only in ${project.name}`)) : null)));
   }
 
@@ -287,21 +265,22 @@
     const items = visibleItems();
     const biggest = Math.max(1, ...state.items.map((i) => i.tokens));
     const selectable = items.filter((i) => !i.project);
+    const lock = locked();
     const head = [
-      el('th', { class: 'fit' }, el('input', { type: 'checkbox', 'aria-label': 'Select all shown', checked: selectable.length > 0 && selectable.every((i) => selected.has(i.id)), onchange: (e) => {
+      lock ? null : el('th', { class: 'fit' }, el('input', { type: 'checkbox', 'aria-label': 'Select all shown', checked: selectable.length > 0 && selectable.every((i) => selected.has(i.id)), onchange: (e) => {
         for (const i of selectable) e.target.checked ? selected.add(i.id) : selected.delete(i.id);
         render();
       } })),
-      el('th', {}, 'Skill or plugin'), el('th', { class: 'fit num' }, 'Tokens'), el('th', { class: 'fit' }, 'Everywhere'),
+      el('th', {}, 'Skill or plugin'), el('th', { class: 'fit num' }, 'Tokens'), el('th', { class: 'fit' }, lock ? 'By default' : 'Everywhere'),
       el('th', { class: 'fit' }, project ? 'This project' : 'Project'), el('th', { class: 'fit wide' }, ''),
-    ];
+    ].filter(Boolean);
     const body = items.flatMap((item) => {
       const global = modeIn(state.user, item) || 'on';
       const local = project ? modeIn(project.local, item) || 'inherit' : 'inherit';
       const shared = project && modeIn(project.shared, item);
-      const where = whereItLoads(item);
+      const where = lock ? '' : whereItLoads(item);
       const row = el('tr', {},
-        el('td', { class: 'fit' }, item.project ? null : el('input', { type: 'checkbox', 'aria-label': 'Select ' + item.name, checked: selected.has(item.id), onchange: (e) => {
+        lock ? null : el('td', { class: 'fit' }, item.project ? null : el('input', { type: 'checkbox', 'aria-label': 'Select ' + item.name, checked: selected.has(item.id), onchange: (e) => {
           e.target.checked ? selected.add(item.id) : selected.delete(item.id); render();
         } })),
         el('td', {},
@@ -315,16 +294,17 @@
           el('b', {}, item.tokens.toLocaleString()))),
         el('td', { class: 'fit' }, item.project ? el('span', { class: 'meta' }, 'project only')
           : item.required ? el('span', { class: 'meta' }, 'required by your org')
+          : lock ? el('span', { class: 'meta' }, modeWord[global] || global)
           : el('span', {}, switchFor(`${item.name} everywhere`, global, () => change([{ item, project: null, mode: global === 'on' ? 'off' : 'on' }], `${item.name} everywhere`)),
             modeWord[global] ? el('span', { class: 'state' }, modeWord[global]) : null)),
         el('td', { class: 'fit' }, !project || item.required ? null
           : el('span', {}, segment(`${item.name} in ${project.name}`, [AUTO, ON, OFF], local, (mode) => change([{ item, project: project.path, mode }], `${item.name} in ${project.name}`)),
             modeWord[local] ? el('span', { class: 'state' }, modeWord[local]) : null)),
-        el('td', { class: 'fit wide' }, project && !item.project && !item.required
+        el('td', { class: 'fit wide' }, project && !item.project && !item.required && !lock
           ? el('button', { class: 'small-button', title: `Off everywhere, on in ${project.name}`, onclick: () => change(onlyHere(item, project), `${item.name} only in ${project.name}`) }, 'Only here') : null));
       return openRow === item.id ? [row, itemDetail(item, project)] : [row];
     });
-    if (!body.length) body.push(emptyRow(6, state.items.length ? 'Nothing matches. Clear the search or the source filter.' : 'No skills or plugins found. Install one in Claude Code, then reload.'));
+    if (!body.length) body.push(emptyRow(lock ? 5 : 6, state.items.length ? 'Nothing matches. Clear the search or the source filter.' : 'No skills or plugins found. Install one in Claude Code, then reload.'));
     return table('skills', head, body);
   }
 
@@ -421,6 +401,7 @@
     const scale = state.items.reduce((n, i) => n + (i.project ? 0 : i.tokens), 0) || 1;
     const global = meter('global', null, scale);
     const here = meter('project', project, scale);
+    $('globalBar').previousElementSibling.textContent = locked() ? 'By default' : 'Every project';
     $('projectBarLabel').textContent = project ? 'In ' + project.name : 'This project';
     $('projectBarLabel').parentElement.hidden = !project;
     $('legend').replaceChildren(...Object.keys(SOURCES).filter((s) => state.items.some((i) => i.source === s)).map((source) =>
@@ -501,7 +482,7 @@
         data.present.map((a) => el('td', { class: 'fit' }, agentCell(row.cells[a.id]))));
       return openRow === row.name ? [tr, skillDetail(data, row, columns)] : [tr];
     });
-    if (!body.length) body.push(emptyRow(columns, data.rows.length ? 'Nothing matches the search.' : data.project ? 'Open a skill under Global folders and choose Move there.' : 'Nothing to show.'));
+    if (!body.length) body.push(emptyRow(columns, data.rows.length ? 'Nothing matches the search.' : locked() ? 'This folder has no skills of its own.' : data.project ? 'Open a skill under Global folders and choose Move there.' : 'Nothing to show.'));
     return el('div', {}, sendBar(data), table('grid', head, body));
   }
 
@@ -577,29 +558,38 @@
   async function render() {
     if (!state) return;
     const mine = ++drawing;
+    const lock = locked();
+    /* These two tabs compare projects, and a folder page has only one. */
+    if (lock && (view === 'overview' || view === 'map')) view = 'skills';
+    if (lock) agentFilter = '';
     const claudeView = view === 'skills' || view === 'map';
     for (const button of document.querySelectorAll('.tabs button')) {
+      button.hidden = !!lock && ['overview', 'map'].includes(button.dataset.view);
       button.dataset.view === view ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current');
     }
 
     agentChips();
+    if (lock) $('agentLabel').hidden = true;
+    $('lockNote').hidden = !lock;
+    $('lockText').textContent = lock ? `This page controls only ${lock.name} (${lock.path}). Global settings and other projects are read-only here. For everything, run: loadout ui --all` : '';
     const visible = visibleProjects();
     const list = visible.map((p) => [p.path, projectLabel(p)]);
     const remembered = wantProject || $('project').value || read('loadout.project', '');
     options($('project'), list, list.some(([v]) => v === remembered) ? remembered : list[0] ? list[0][0] : '');
-    options($('scope'), [['', 'Global'], ...list], wantScope !== null ? wantScope : $('scope').value);
+    options($('scope'), lock ? list : [['', 'Global'], ...list], wantScope !== null ? wantScope : $('scope').value);
     wantProject = null;
     wantScope = null;
-    $('view').classList.toggle('plain', view === 'overview');
-    $('filters').hidden = view === 'overview';
+    const guide = view === 'guide';
+    $('view').classList.toggle('plain', view === 'overview' || guide);
+    $('filters').hidden = view === 'overview' || guide;
 
-    $('projectLabel').hidden = !claudeView || !list.length;
-    $('scopeLabel').hidden = claudeView || view === 'overview';
+    $('projectLabel').hidden = !claudeView || !list.length || !!lock;
+    $('scopeLabel').hidden = claudeView || view === 'overview' || guide || !!lock;
     $('budget').hidden = !claudeView;
     $('cloudLabel').hidden = view !== 'agents' || !!scopePath();
     $('key').hidden = view !== 'agents';
     $('shareSame').hidden = true;
-    $('addBox').hidden = !live;
+    $('addBox').hidden = !live || !!lock;
     $('refresh').hidden = !live;
     $('undo').hidden = !live || !state.undo;
     $('undo').title = state.undo ? 'Undo: ' + state.undo : '';
@@ -617,7 +607,9 @@
     $('reset').onclick = () => change(overridden.map((item) => ({ item, project: project.path, mode: 'inherit' })), `reset ${project.name}`);
     if (state.problems.length) fail(new Error(state.problems.join(' ')));
 
-    $('footnote').textContent = view === 'overview'
+    $('footnote').textContent = guide
+      ? 'Run loadout help <command> in a terminal for more about one command.'
+      : view === 'overview'
       ? 'Skills counts the standalone skills in a tool\'s own global folders. Skills that arrive inside a plugin are counted with the plugin. A tool counts as found when its settings folder exists.'
       : view === 'mcp'
       ? 'Values of environment variables and headers are never shown. Servers that arrive with a Claude plugin or a claude.ai connector are not listed here. Restart a tool after changing its servers.'
@@ -638,6 +630,12 @@
         const limited = state.items.filter((i) => !i.project && whereItLoads(i)).length;
         headline('What loads where', limited ? `${count(limited, 'item is', 'items are')} limited to some projects or switched off.` : 'Everything loads in every project.');
       }
+      return;
+    }
+
+    if (guide) {
+      headline('Terminal commands', 'The same switches from a shell. In a project folder, start with: loadout here');
+      $('view').replaceChildren(guideView());
       return;
     }
 
@@ -673,6 +671,13 @@
       $('view').replaceChildren(el('div', { class: 'empty' }, error.message));
     }
   }
+
+  /* ---- Commands ---- */
+  const guideView = () => el('div', { class: 'col' }, window.Guide.SECTIONS.map((section) => [
+    el('h2', {}, section.title),
+    el('div', { class: 'panel' }, el('table', { class: 'guide' }, el('tbody', {}, section.rows.map(([usage, text]) =>
+      el('tr', {}, el('td', {}, el('code', {}, usage)), el('td', {}, text)))))),
+  ]));
 
   /* ---- Overview ---- */
   function attention(sk, mc) {

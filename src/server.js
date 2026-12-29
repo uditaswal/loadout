@@ -27,13 +27,14 @@ function readBody(request) {
   });
 }
 
-/* Resolves to { server, url, token }. */
-function start({ home, port = 0 } = {}) {
-  const controller = Controller.create(nodeEnv(home));
+/* Resolves to { server, url, token }. project: the one folder the page may read and change; none means all. */
+function start({ home, port = 0, project = null } = {}) {
+  const controller = Controller.create(nodeEnv(home), { only: project });
   const token = crypto.randomBytes(24).toString('base64url');
   let queue = Promise.resolve(); // one call at a time, so two writes never cross
 
   const server = http.createServer(async (request, response) => {
+    if (!server.address()) return response.destroy(); // the server closed while this request was arriving
     const address = server.address().port;
     const hosts = [`127.0.0.1:${address}`, `localhost:${address}`];
     const send = (status, type, body, extra) => {

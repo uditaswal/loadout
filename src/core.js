@@ -171,12 +171,15 @@
     skills: [skill], tokens: skill.tokens, ...extra,
   });
 
-  async function projectPaths(fs, extra, home) {
-    const known = Object.keys((await softJson(fs, '~/.claude.json')).projects || {});
+  /* explicit: folders a person named. only: list this one folder and no other. */
+  async function projectPaths(fs, extra, { home, explicit = [], only = null }) {
+    const known = only ? [] : Object.keys((await softJson(fs, '~/.claude.json')).projects || {});
+    const named = new Set((only ? [only] : explicit).map(tidy));
     const seen = new Map();
-    for (const raw of [...known, ...extra]) {
+    for (const raw of only ? [only] : [...known, ...extra]) {
       const path = raw.replace(/\\/g, '/').replace(/\/+$/, '');
-      if (!path || /scratch-workspaces|\/AppData\/Local\/Temp\/|^\/tmp\//i.test(path)) continue;
+      /* Tools record throwaway folders too. One that was asked for by name is wanted, wherever it is. */
+      if (!path || (!named.has(tidy(path)) && /scratch-workspaces|\/AppData\/Local\/Temp\/|^\/tmp\//i.test(path))) continue;
       if (home && samePath(path, home)) continue;
       const group = seen.get(fold(path)) || [];
       if (group.includes(path) || !(await isFolder(fs, path))) continue;
@@ -190,8 +193,10 @@
 
   const pick = (settings) => ({ enabledPlugins: settings.enabledPlugins || {}, skillOverrides: settings.skillOverrides || {} });
 
-  /* options.home: the person's home folder, which is never a project. */
+  /* options.home: the person's home folder, which is never a project. options.explicit and options.only: see projectPaths.
+     options.projectsOnly: list the project folders without reading any skill, plugin or setting. */
   async function scan(fs, extraProjects = [], options = {}) {
+    if (options.projectsOnly) return { projects: await projectPaths(fs, extraProjects, options) };
     const problems = [];
     const settingsOf = async (file) => {
       try { return pick(await readJson(fs, file)); }
@@ -203,7 +208,7 @@
     const account = bucket ? (await skillsIn(fs, bucket)).map((s) => skillItem(s, 'account')) : [];
     const items = [...personal, ...(await syncedPlugins(fs)), ...(await marketplacePlugins(fs)), ...account];
 
-    const projects = await projectPaths(fs, extraProjects, options.home);
+    const projects = await projectPaths(fs, extraProjects, options);
     for (const project of projects) {
       project.local = await settingsOf(localFile(project.path));
       project.shared = await settingsOf(sharedFile(project.path));
@@ -213,16 +218,17 @@
     }
     for (const item of items) item.id = item.id || item.key;
 
-    const elsewhere = (await skillsIn(fs, '~/.agents/skills')).map((s) => s.name);
-    return { items, projects, user: await settingsOf(USER_SETTINGS), elsewhere, problems };
+    return { items, projects, user: await settingsOf(USER_SETTINGS), problems };
   }
 
   const fieldOf = (item) => (item.kind === 'plugin' ? 'enabledPlugins' : 'skillOverrides');
 
   /* The value written for one item in one settings object, as a UI mode. */
   function modeIn(settings, item) {
-    const value = settings[fieldOf(item)][item.key];
-    if (value === undefined) return null;
+    const map = settings[fieldOf(item)];
+    /* A skill may be called "constructor"; only an entry that is really there counts. */
+    if (!hasOwn(map, item.key) || map[item.key] === undefined) return null;
+    const value = map[item.key];
     if (item.kind === 'plugin') return value === false ? 'off' : 'on';
     return value;
   }
@@ -262,6 +268,40 @@
     if (Object.keys(map).length) next[field] = map;
     else delete next[field];
     return next;
+  }
+
+  const holderOf = (state, project) => (project ? state.projects.find((p) => p.path === project)?.local : state.user);
+  const fill = (holder, next) => {
+    holder.enabledPlugins = next.enabledPlugins || {};
+    holder.skillOverrides = next.skillOverrides || {};
+  };
+  /* Makes one switch in settings the page holds in memory. No file is touched. */
+  function switchIn(state, { item, project, mode }) {
+    const holder = holderOf(state, project);
+    if (holder) fill(holder, edit(holder, item, mode, !project));
+  }
+
+  /* Adds changes to the page's unsaved switches, in order, so a later one sees what an earlier one in the same batch
+     did. A switch put back to what the files already say leaves the list. */
+  function draftSwitches(saved, draft, changes) {
+    const view = structuredClone(saved);
+    for (const change of draft.values()) switchIn(view, change);
+    for (const change of changes) {
+      const { item, project, mode } = change;
+      const key = (project || '') + '|' + item.id;
+      const held = entryOf(holderOf(saved, project), item);
+      const wanted = entryOf(edit(holderOf(saved, project), item, mode, !project), item);
+      const inherited = project ? modeIn(view.projects.find((p) => p.path === project).shared, item) || modeIn(view.user, item) || 'on' : 'on';
+      /* Where the file has no entry, switching back writes one that only repeats the default, so that counts too. */
+      const reverted = draft.has(key) && !held.present && mode === inherited;
+      if (reverted || sameEntry(held, wanted)) {
+        draft.delete(key);
+        fill(holderOf(view, project), restore(holderOf(view, project), item, held));
+      } else {
+        draft.set(key, change);
+        switchIn(view, change);
+      }
+    }
   }
 
   /* changes: [{item, project: path|null, mode}]. Each file is read fresh, backed up once, then written.
@@ -320,7 +360,7 @@
     return { files: planned.map((p) => p.file), effects };
   }
 
-  const api = { fold, tidy, samePath, findPath, sameFolder, isFolder, setPlatform, parseJson, rawOf, scan, apply, frontmatter, edit, effective, modeIn, fieldOf, localFile, USER_SETTINGS };
+  const api = { switchIn, draftSwitches, fold, tidy, samePath, findPath, sameFolder, isFolder, setPlatform, parseJson, rawOf, scan, apply, frontmatter, edit, effective, modeIn, fieldOf, localFile, USER_SETTINGS };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Core = api;
 })(this);

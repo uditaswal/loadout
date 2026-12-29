@@ -111,7 +111,13 @@ npx github:uditaswal/loadout --demo
 
 ### Install the command
 
-Clone the repository and install the `loadout` command from it:
+Install the `loadout` command from [npm](https://www.npmjs.com/package/@uditaswal/agentloadout):
+
+```bash
+npm install -g @uditaswal/agentloadout
+```
+
+Or install it from source:
 
 ```bash
 git clone https://github.com/uditaswal/loadout.git
@@ -119,13 +125,17 @@ cd loadout
 npm install -g .
 ```
 
-To skip the install, run `node bin/loadout.js` in the cloned folder. Wherever this page says `loadout`, you can write `node /path/to/loadout/bin/loadout.js` instead.
-
-The package is also on npm as [`@uditaswal/agentloadout`](https://www.npmjs.com/package/@uditaswal/agentloadout). The npm release can trail this repository: version 0.2.0 does not include folder mode or the `here` and `ui` commands, so install from source to get them.
+From source you can skip the install and run `node bin/loadout.js` in the cloned folder. Wherever this page says `loadout`, you can write `node /path/to/loadout/bin/loadout.js` instead.
 
 ### Update
 
-Pull the latest changes, then install again if you installed the command:
+If you installed from npm:
+
+```bash
+npm install -g @uditaswal/agentloadout@latest
+```
+
+If you installed from source, pull the latest changes and install again:
 
 ```bash
 git pull
@@ -139,7 +149,7 @@ With `npx`, npm may reuse a cached copy. Run `npm cache clean --force` to make t
 Loadout installs nothing outside its own folder, so removal is short:
 
 1. Stop it with `Ctrl+C`.
-2. Run `npm uninstall -g @uditaswal/agentloadout` if you installed the command, then delete the cloned folder.
+2. Run `npm uninstall -g @uditaswal/agentloadout` if you installed the command, and delete the cloned folder if you made one.
 3. Optional: delete `~/.loadout`. It holds the demo data and any skill folders you removed or replaced through the app, so look inside first.
 4. Optional: delete the `*.loadout-backup` files next to your settings. They are the copies taken before the first change to each file.
 
